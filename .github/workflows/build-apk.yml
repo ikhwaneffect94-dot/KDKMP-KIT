@@ -68,6 +68,48 @@ jobs:
             exit 1
           }
 
+      - name: Validate template paths against catalog
+        run: |
+          python3 - <<'PY'
+          import base64
+          import gzip
+          import io
+          import json
+          import zipfile
+          from pathlib import Path
+
+          assets = Path("app/src/main/assets")
+          encoded_catalog = (assets / "catalog.json.gz.b64").read_text().strip()
+          catalog = json.loads(gzip.decompress(base64.b64decode(encoded_catalog)))
+          with gzip.open(assets / "source_templates.zip.gz", "rb") as compressed:
+              template_bytes = compressed.read()
+          with zipfile.ZipFile(io.BytesIO(template_bytes)) as archive:
+              names = [n.replace("\\\\", "/").lstrip("/") for n in archive.namelist() if not n.endswith("/")]
+          input_modules = [m for m in catalog if m.get("mode") == "input"]
+          missing = []
+          for module in input_modules:
+              expected = module.get("path", "").replace("\\\\", "/").lstrip("/")
+              if not expected:
+                  missing.append("<path kosong: " + module.get("name", "?") + ">")
+                  continue
+              if not any(n == expected or n.endswith("/" + expected) for n in names):
+                  basename_matches = [n for n in names if n.rsplit("/", 1)[-1].lower() == expected.rsplit("/", 1)[-1].lower()]
+                  if len(basename_matches) != 1:
+                      missing.append(expected)
+          print(f"Catalog input: {len(input_modules)} dokumen")
+          print(f"Template arsip: {len(names)} file")
+          if missing:
+              print("Template path tidak dapat dipetakan:")
+              for path in missing:
+                  print(" -", path)
+              raise SystemExit(1)
+          print("Semua template input dapat dipetakan ke arsip.")
+          with zipfile.ZipFile(assets / "library_assets.zip") as library:
+              library_names = [n.replace("\\\\", "/").lstrip("/") for n in library.namelist()]
+              if "library_content.json" not in library_names:
+                  raise SystemExit("library_content.json tidak berada di root paket pustaka.")
+          PY
+
       - name: Restore stable app signing key
         uses: actions/cache@v4
         with:
@@ -76,6 +118,10 @@ jobs:
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+
+      - name: Verify bundled APK assets
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'assets/(source_templates.zip.gz|library_assets.zip|catalog.json.gz.b64)'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

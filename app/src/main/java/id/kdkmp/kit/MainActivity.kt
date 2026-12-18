@@ -165,15 +165,14 @@ private object TemplateBootstrap {
     fun install(context: Context): Boolean {
         val destination = File(context.filesDir, "kdkmp_templates")
         if (File(destination, ".installed").exists()) return true
-        val parts = context.assets.list("templates")?.filter { it.endsWith(".b64") }?.sorted().orEmpty()
-        if (parts.isEmpty()) return destination.exists()
+        val assetPresent = context.assets.list("")?.contains("source_templates.zip.gz") == true
+        if (!assetPresent) return destination.exists()
         val staging = File(context.filesDir, "kdkmp_templates_staging")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
-            val encoded = buildString { parts.forEach { part -> context.assets.open("templates/" + part).bufferedReader().use { append(it.readText()) } } }
-            val archiveBytes = Base64.decode(encoded, Base64.DEFAULT)
-            ZipInputStream(GZIPInputStream(ByteArrayInputStream(archiveBytes))).use { zip ->
+            context.assets.open("source_templates.zip.gz").use { compressed ->
+            ZipInputStream(GZIPInputStream(compressed)).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         val clean = entry.name.replace('\\', '/').trimStart('/')
@@ -192,6 +191,7 @@ private object TemplateBootstrap {
                         entry = zip.nextEntry
                     }
                 }
+            }
             File(staging, ".installed").writeText("1")
             destination.deleteRecursively()
             if (!staging.renameTo(destination)) throw IOException("Paket template tidak dapat dipasang.")
@@ -278,7 +278,9 @@ private object CatalogRepository {
     }
 
     fun readers(context: Context): Map<String, ReaderContent> {
-        val raw = try { compressedAsset(context, "library_content.json.gz.b64") } catch (_: Exception) { return emptyMap() }
+        val raw = try {
+            GZIPInputStream(context.assets.open("library_content.json.gz")).bufferedReader().use { it.readText() }
+        } catch (_: Exception) { return emptyMap() }
         val array = JsonParser.parseString(raw).asJsonArray
         return array.associate { el ->
             val o = el.asJsonObject

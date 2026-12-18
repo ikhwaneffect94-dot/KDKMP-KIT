@@ -44,8 +44,8 @@ Draft form disimpan lokal di perangkat. Ekspor membuat file baru dan tidak mengu
 5. Tidak perlu mengimpor ZIP dan tidak perlu memasang WPS/Office untuk memakai form dan pustaka internal.
 
 ## Catatan maintainer repository
-Sebelum APK lengkap dibangun, tambahkan dua file aset yang disiapkan ke `app/src/main/assets/`:
+Sebelum APK lengkap dibangun, unggah satu kali file `KDKMP-KIT-assets-upload.zip` ke root repository. Workflow GitHub Actions akan mengekstrak paket tersebut ke `app/src/main/assets/`. Paket berisi:
 - `source_templates.zip.gz` — 64 template yang dapat diisi.
-- `library_assets.zip` — teks pustaka dan halaman visual untuk dokumen scan/slide.
+- `library_assets.zip` — teks untuk 16 bahan pustaka dan 304 halaman visual internal untuk dokumen scan/slide.
 
-Kedua file ini satu kali diunggah ke repository. Pengguna akhir tidak perlu melakukan langkah tersebut. Commit ke branch `main` akan menjalankan workflow build APK.
+Pengguna akhir tidak perlu melakukan langkah ini dan tidak perlu memilih ZIP. Setelah paket aset di-commit ke branch `main`, workflow otomatis memvalidasi aset lalu membangun APK.

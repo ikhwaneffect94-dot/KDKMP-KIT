@@ -121,8 +121,9 @@ jobs:
 
       - name: Verify bundled APK assets
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'assets/(source_templates.zip(\\.gz)?|library_assets.zip|catalog.json.gz.b64)'
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Eq '^assets/source_templates\\.zip(\\.gz)?
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'assets/(source_templates.zip|library_assets.zip|catalog.json.gz.b64)'
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'assets/source_templates.zip'
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Fx 'assets/library_assets.zip'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

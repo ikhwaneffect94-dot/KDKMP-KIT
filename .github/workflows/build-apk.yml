@@ -183,23 +183,39 @@ jobs:
                   raise SystemExit("library_content.json tidak berada di root paket pustaka.")
           PY
 
-      - name: Restore stable app signing key
+      - name: Restore stable APK signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: kdkmp-kit-debug-signing-v1
+          path: ~/.android/kdkmp-kit.keystore
+          key: kdkmp-kit-signing-v1
           save-always: true
+
+      - name: Prepare stable APK signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/kdkmp-kit.keystore" ]; then
+            keytool -genkeypair -noprompt \
+              -keystore "$HOME/.android/kdkmp-kit.keystore" \
+              -storetype PKCS12 \
+              -storepass kdkmpkit2026 \
+              -alias kdkmpkit \
+              -keypass kdkmpkit2026 \
+              -dname "CN=KDKMP KIT, OU=Android, O=KDKMP, L=Banjarmasin, ST=Kalimantan Selatan, C=ID" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          echo "KDKMP_SIGNING_KEY_FILE=$HOME/.android/kdkmp-kit.keystore" >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$HOME/.android/kdkmp-kit.keystore" \
+            -storepass kdkmpkit2026 -alias kdkmpkit | grep -E "SHA256:"
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
       - name: Verify stable APK signing identity
         run: |
-          test -s ~/.android/debug.keystore || {
-            echo "::error::Stable Android debug signing key was not created or restored."
-            exit 1
-          }
-          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:"
+          test -s "$HOME/.android/kdkmp-kit.keystore"
+          keytool -list -v -keystore "$HOME/.android/kdkmp-kit.keystore" \
+            -storepass kdkmpkit2026 -alias kdkmpkit | grep -E "SHA256:"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify bundled APK assets
         run: |

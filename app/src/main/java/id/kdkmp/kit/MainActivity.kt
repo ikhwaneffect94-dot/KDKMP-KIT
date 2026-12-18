@@ -99,6 +99,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
+import java.util.zip.GZIPInputStream
+import android.util.Base64
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -159,15 +164,15 @@ private object TemplateBootstrap {
     fun install(context: Context): Boolean {
         val destination = File(context.filesDir, "kdkmp_templates")
         if (File(destination, ".installed").exists()) return true
-        val assetName = "source_templates.zip"
-        val assetExists = context.assets.list("")?.contains(assetName) == true
-        if (!assetExists) return destination.exists()
+        val parts = context.assets.list("templates")?.filter { it.endsWith(".b64") }?.sorted().orEmpty()
+        if (parts.isEmpty()) return destination.exists()
         val staging = File(context.filesDir, "kdkmp_templates_staging")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
-            context.assets.open(assetName).use { input ->
-                ZipInputStream(input).use { zip ->
+            val encoded = buildString { parts.forEach { part -> context.assets.open("templates/" + part).bufferedReader().use { append(it.readText()) } } }
+            val archiveBytes = Base64.decode(encoded, Base64.DEFAULT)
+            ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         val clean = entry.name.replace('\\', '/').trimStart('/')
@@ -186,7 +191,6 @@ private object TemplateBootstrap {
                         entry = zip.nextEntry
                     }
                 }
-            }
             File(staging, ".installed").writeText("1")
             destination.deleteRecursively()
             if (!staging.renameTo(destination)) throw IOException("Paket template tidak dapat dipasang.")
@@ -248,8 +252,14 @@ private abstract class SQLiteOpenHelperHolder {
 }
 
 private object CatalogRepository {
+    private fun compressedAsset(context: Context, name: String): String {
+        val encoded = context.assets.open(name).bufferedReader().use { it.readText() }
+        val bytes = Base64.decode(encoded, Base64.DEFAULT)
+        return GZIPInputStream(ByteArrayInputStream(bytes)).bufferedReader().use { it.readText() }
+    }
+
     fun modules(context: Context): List<KitModule> {
-        val raw = context.assets.open("catalog.json").bufferedReader().use { it.readText() }
+        val raw = compressedAsset(context, "catalog.json.gz.b64")
         val array = JsonParser.parseString(raw).asJsonArray
         return array.map { el ->
             val o = el.asJsonObject
@@ -267,7 +277,7 @@ private object CatalogRepository {
     }
 
     fun readers(context: Context): Map<String, ReaderContent> {
-        val raw = context.assets.open("library_content.json").bufferedReader().use { it.readText() }
+        val raw = compressedAsset(context, "library_content.json.gz.b64")
         val array = JsonParser.parseString(raw).asJsonArray
         return array.associate { el ->
             val o = el.asJsonObject
@@ -283,6 +293,7 @@ private object CatalogRepository {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun KdkmpKitApp() {
     val context = LocalContext.current
@@ -1168,4 +1179,4 @@ private fun mimeFor(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
     else -> "application/octet-stream"
 }
 
-private suspend fun <T> withContextIO(block: () -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
+private suspend fun <T> withContextIO(block: () -> T): T = withContext(Dispatchers.IO) { block() }

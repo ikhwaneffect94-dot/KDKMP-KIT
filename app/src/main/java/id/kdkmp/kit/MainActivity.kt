@@ -852,50 +852,52 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                     Text("＋ Tambah baris", fontSize = 12.sp)
                 }
             }
+
             if (isXlsx) {
-                                val allRows = records.map { it.toMap() }.toMutableList()
-                                if (currentRow.isNotEmpty()) allRows.add(currentRow)
-
-                                if (allRows.isEmpty()) {
-                                    onMessage("Isi formulir atau tambahkan baris terlebih dahulu.")
-                                    return@Button
-                                }
-
-                                val maxRecords = selectedSheet?.get("maxRecords")?.asInt ?: Int.MAX_VALUE
-                                if (allRows.size > maxRecords) {
-                                    onMessage("Maksimal " + maxRecords + " baris pada template ini.")
-                                    return@Button
-                                }
-
-                                // Persist and export the exact same row list, including
-                                // the current input row even when Tambah baris was not tapped.
-                                pendingExportRows = allRows.map { it.toMap() }
-                                val payload = JsonArray()
-                                pendingExportRows.forEach { row ->
-                                    val obj = JsonObject()
-                                    row.forEach { (key, value) -> obj.addProperty(key, value) }
-                                    payload.add(obj)
-                                }
-                                FormStore.write(context, formKey, payload.toString())
-                            } else {
-                                if (currentRow.isEmpty()) {
-                                    onMessage("Isi formulir terlebih dahulu.")
-                                    return@Button
-                                }
-                                pendingExportRows = emptyList()
-                                val payload = JsonArray()
-                                val obj = JsonObject()
-                                currentRow.forEach { (key, value) -> obj.addProperty(key, value) }
-                                payload.add(obj)
-                                FormStore.write(context, formKey, payload.toString())
-                            }
-                            createDocument.launch(suggestedName(module))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        records.size.toString() + " baris tersimpan untuk sheet ini",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        val clean = values.filterValues { it.isNotBlank() }.toMap()
+                        if (clean.isEmpty()) {
+                            onMessage("Isi setidaknya satu kolom sebelum menambah baris.")
+                        } else {
+                            records.add(clean)
+                            values.clear()
+                            onMessage("Baris ditambahkan.")
                         }
+                    }) { Text("Tambah baris") }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (isXlsx && values.values.any { it.isNotBlank() }) {
+                            records.add(values.filterValues { it.isNotBlank() }.toMap())
+                        }
+                        val arr = JsonArray()
+                        (if (isXlsx) records.toList() else listOf(values.toMap())).forEach { map ->
+                            val obj = JsonObject()
+                            map.forEach { (key, value) -> obj.addProperty(key, value) }
+                            arr.add(obj)
+                        }
+                        FormStore.write(context, formKey, arr.toString())
+                        if (isXlsx) values.clear()
+                        onMessage("Draft tersimpan di perangkat.")
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) { Text("Simpan draft", fontSize = 12.sp) }
 
+                Button(
                     onClick = {
                         if (!templatesReady) {
                             onMessage("Template asli belum dibundel pada APK ini; ekspor belum dapat dilakukan.")
@@ -916,8 +918,8 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                                     return@Button
                                 }
 
-                                // Persist and export the exact same row list, including
-                                // the current input row even when Tambah baris was not tapped.
+                                // Pass exactly this snapshot to CreateDocument's
+                                // delayed callback. Do not rely on the live records list.
                                 pendingExportRows = allRows.map { it.toMap() }
                                 val payload = JsonArray()
                                 pendingExportRows.forEach { row ->

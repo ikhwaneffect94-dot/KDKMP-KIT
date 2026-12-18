@@ -1,56 +1,62 @@
 package id.kdkmp.kit
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Context
-import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Book
-import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.Presentation
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -63,28 +69,47 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.documentfile.provider.DocumentFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.OutputKeys
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream.AppendMode
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 
 private val Forest = Color(0xFF17483E)
 private val ForestDark = Color(0xFF10382F)
@@ -93,154 +118,205 @@ private val Canvas = Color(0xFFF6F8F6)
 private val Ink = Color(0xFF172B27)
 private val Muted = Color(0xFF71817B)
 private val Line = Color(0xFFE5EBE7)
+private val GsonInstance = Gson()
 
-private data class KitFile(val source: File, val relativePath: String, val category: String) {
-    val name: String get() = source.name
-    val extension: String get() = source.extension.lowercase(Locale.ROOT)
-}
-private data class KitCategory(val name: String, val count: Int, val icon: ImageVector)
+private data class KitModule(
+    val id: String,
+    val path: String,
+    val name: String,
+    val title: String,
+    val category: String,
+    val extension: String,
+    val mode: String,
+    val schema: JsonObject
+)
+
+private data class InputField(
+    val key: String,
+    val label: String,
+    val type: String = "text",
+    val options: List<String> = emptyList()
+)
+
+private data class ReaderContent(
+    val path: String,
+    val title: String,
+    val format: String,
+    val content: String?,
+    val scanned: Boolean
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PDFBoxResourceLoader.init(applicationContext)
+        TemplateBootstrap.install(applicationContext)
         setContent { KdkmpKitApp() }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private object TemplateBootstrap {
+    fun install(context: Context): Boolean {
+        val destination = File(context.filesDir, "kdkmp_templates")
+        if (File(destination, ".installed").exists()) return true
+        val assetName = "source_templates.zip"
+        val assetExists = context.assets.list("")?.contains(assetName) == true
+        if (!assetExists) return destination.exists()
+        val staging = File(context.filesDir, "kdkmp_templates_staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            context.assets.open(assetName).use { input ->
+                ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val clean = entry.name.replace('\\', '/').trimStart('/')
+                        if (clean.isNotBlank() && !clean.split('/').contains("..")) {
+                            val target = File(staging, clean)
+                            val root = staging.canonicalFile
+                            val canonical = target.canonicalFile
+                            if (canonical.path.startsWith(root.path + File.separator) || canonical == root) {
+                                if (entry.isDirectory) target.mkdirs() else {
+                                    target.parentFile?.mkdirs()
+                                    FileOutputStream(target).use { output -> zip.copyTo(output) }
+                                }
+                            }
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+            File(staging, ".installed").writeText("1")
+            destination.deleteRecursively()
+            if (!staging.renameTo(destination)) throw IOException("Paket template tidak dapat dipasang.")
+            return true
+        } catch (e: Exception) {
+            staging.deleteRecursively()
+            return false
+        }
+    }
+
+    fun source(context: Context, relativePath: String): File {
+        val normalized = relativePath.replace('\\', '/').trimStart('/')
+        val root = File(context.filesDir, "kdkmp_templates").canonicalFile
+        val file = File(root, normalized).canonicalFile
+        if (!file.path.startsWith(root.path + File.separator)) throw IOException("Lokasi template tidak valid.")
+        if (!file.exists()) throw IOException("Template asli belum tertanam di APK: " + relativePath)
+        return file
+    }
+
+    fun available(context: Context): Boolean = File(context.filesDir, "kdkmp_templates/.installed").exists()
+}
+
+private object FormStore : SQLiteOpenHelperHolder() {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS saved_forms (form_key TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+    }
+
+    fun read(context: Context, key: String): String? {
+        val db = getDb(context)
+        db.rawQuery("SELECT payload FROM saved_forms WHERE form_key=?", arrayOf(key)).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    fun write(context: Context, key: String, payload: String) {
+        val db = getDb(context)
+        db.execSQL(
+            "INSERT OR REPLACE INTO saved_forms(form_key,payload,updated_at) VALUES(?,?,?)",
+            arrayOf(key, payload, System.currentTimeMillis())
+        )
+    }
+}
+
+private abstract class SQLiteOpenHelperHolder {
+    private val helpers = mutableMapOf<String, SQLiteOpenHelper>()
+    protected abstract fun onCreate(db: SQLiteDatabase)
+
+    @Synchronized
+    fun getDb(context: Context): SQLiteDatabase {
+        val name = "kdkmp-kit-data.db"
+        val helper = helpers.getOrPut(context.applicationContext.packageName) {
+            object : SQLiteOpenHelper(context.applicationContext, name, null, 1) {
+                override fun onCreate(db: SQLiteDatabase) = this@SQLiteOpenHelperHolder.onCreate(db)
+                override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }
+        }
+        return helper.writableDatabase
+    }
+}
+
+private object CatalogRepository {
+    fun modules(context: Context): List<KitModule> {
+        val raw = context.assets.open("catalog.json").bufferedReader().use { it.readText() }
+        val array = JsonParser.parseString(raw).asJsonArray
+        return array.map { el ->
+            val o = el.asJsonObject
+            KitModule(
+                id = o.get("id").asString,
+                path = o.get("path").asString,
+                name = o.get("name").asString,
+                title = o.get("title").asString,
+                category = o.get("category").asString.trim(),
+                extension = o.get("extension").asString,
+                mode = o.get("mode").asString,
+                schema = o.getAsJsonObject("schema") ?: JsonObject()
+            )
+        }
+    }
+
+    fun readers(context: Context): Map<String, ReaderContent> {
+        val raw = context.assets.open("library_content.json").bufferedReader().use { it.readText() }
+        val array = JsonParser.parseString(raw).asJsonArray
+        return array.associate { el ->
+            val o = el.asJsonObject
+            val path = o.get("path").asString
+            path to ReaderContent(
+                path,
+                o.get("title")?.asString ?: path,
+                o.get("format")?.asString ?: "docx",
+                o.get("content")?.takeUnless { it.isJsonNull }?.asString,
+                o.get("scannedOrImageBased")?.asBoolean ?: false
+            )
+        }
+    }
+}
+
 @Composable
 private fun KdkmpKitApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val preferences = remember { context.getSharedPreferences("kdkmp-kit", Context.MODE_PRIVATE) }
-
-    var files by remember { mutableStateOf(emptyList<KitFile>()) }
-    var query by remember { mutableStateOf("") }
+    val modules = remember { CatalogRepository.modules(context) }
+    val readers = remember { CatalogRepository.readers(context) }
+    var activeTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
-    var isBusy by remember { mutableStateOf(false) }
-    var busyLabel by remember { mutableStateOf("Memproses...") }
-    var showGuide by remember { mutableStateOf(false) }
-    var pendingFolderFile by remember { mutableStateOf<KitFile?>(null) }
-    var pendingReplace by remember { mutableStateOf<KitFile?>(null) }
-    var outputTree by remember { mutableStateOf(preferences.getString("output_tree", null)) }
+    var selectedModule by remember { mutableStateOf<KitModule?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
 
-    fun showMessage(message: String) { scope.launch { snackbar.showSnackbar(message) } }
-    fun reloadFiles() {
-        scope.launch { files = withContext(Dispatchers.IO) { loadKitFiles(context) } }
+    val inputModules = remember(modules) { modules.filter { it.mode == "input" } }
+    val libraryModules = remember(modules) { modules.filter { it.mode == "library" } }
+    val categories = remember(modules, activeTab) {
+        (if (activeTab == 0) inputModules else libraryModules)
+            .groupBy { it.category }
+            .map { it.key to it.value.size }
+            .sortedBy { it.first.lowercase(Locale.ROOT) }
     }
-    LaunchedEffect(Unit) { reloadFiles() }
+    val visibleModules = remember(modules, activeTab, selectedCategory, search) {
+        (if (activeTab == 0) inputModules else libraryModules).filter {
+            (selectedCategory == null || it.category == selectedCategory) &&
+                (search.isBlank() || it.name.contains(search, true) || it.title.contains(search, true) || it.category.contains(search, true))
+        }.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
 
-    fun openDocument(uri: Uri, extension: String, displayName: String) {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mimeFor(extension))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            clipData = ClipData.newUri(context.contentResolver, displayName, uri)
+    BackHandler(enabled = selectedModule != null || selectedCategory != null || showSettings) {
+        when {
+            showSettings -> showSettings = false
+            selectedModule != null -> selectedModule = null
+            selectedCategory != null -> selectedCategory = null
         }
-        try {
-            context.startActivity(Intent.createChooser(intent, "Buka ${displayName} dengan"))
-        } catch (_: ActivityNotFoundException) {
-            showMessage("Belum ada aplikasi untuk membuka file ini. Pasang WPS Office atau Microsoft Office.")
-        } catch (e: Exception) {
-            showMessage("Gagal membuka file: ${e.localizedMessage ?: "aplikasi pembuka tidak tersedia"}")
-        }
-    }
-
-    fun copyAndOpen(item: KitFile, treeString: String, replace: Boolean) {
-        scope.launch {
-            isBusy = true
-            busyLabel = "Menyiapkan salinan ${item.name}..."
-            try {
-                val uri = withContext(Dispatchers.IO) {
-                    copyTemplateToFolder(context, Uri.parse(treeString), item, replace)
-                }
-                openDocument(uri, item.extension, item.name)
-            } catch (e: Exception) {
-                showMessage(e.localizedMessage ?: "Gagal menyiapkan file.")
-            } finally {
-                isBusy = false
-                busyLabel = "Memproses..."
-            }
-        }
-    }
-
-    fun requestUseWithFolder(item: KitFile, treeString: String) {
-        scope.launch {
-            try {
-                val exists = withContext(Dispatchers.IO) {
-                    outputFileExists(context, Uri.parse(treeString), item)
-                }
-                if (exists) pendingReplace = item else copyAndOpen(item, treeString, false)
-            } catch (e: Exception) {
-                showMessage(e.localizedMessage ?: "Folder keluaran tidak dapat diakses.")
-            }
-        }
-    }
-
-    fun requestUse(item: KitFile, launchFolderPicker: () -> Unit) {
-        val tree = outputTree
-        if (tree.isNullOrBlank()) {
-            pendingFolderFile = item
-            launchFolderPicker()
-        } else requestUseWithFolder(item, tree)
-    }
-
-    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                isBusy = true
-                busyLabel = "Mengimpor paket modul..."
-                try {
-                    val count = withContext(Dispatchers.IO) { importKitZip(context, uri) }
-                    files = withContext(Dispatchers.IO) { loadKitFiles(context) }
-                    selectedCategory = null
-                    query = ""
-                    showMessage("Berhasil mengimpor ${count} file modul.")
-                } catch (e: Exception) {
-                    showMessage(e.localizedMessage ?: "ZIP tidak dapat dibaca.")
-                } finally {
-                    isBusy = false
-                    busyLabel = "Memproses..."
-                }
-            }
-        }
-    }
-
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-            } catch (_: SecurityException) { }
-            outputTree = uri.toString()
-            preferences.edit().putString("output_tree", uri.toString()).apply()
-            val waiting = pendingFolderFile
-            pendingFolderFile = null
-            if (waiting != null) requestUseWithFolder(waiting, uri.toString())
-            showMessage("Folder keluaran berhasil dipilih.")
-        }
-    }
-
-    val launchFolderPicker = { folderPicker.launch(null) }
-    val launchImport = {
-        importPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-    }
-
-    BackHandler(enabled = selectedCategory != null) { selectedCategory = null }
-
-    val categories = remember(files) {
-        files.groupBy { it.category }
-            .map { (name, entries) -> KitCategory(name, entries.size, categoryIcon(name)) }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
-    }
-    val visibleFiles = remember(files, query, selectedCategory) {
-        files.filter { file ->
-            (selectedCategory == null || file.category == selectedCategory) &&
-                (query.isBlank() || file.name.contains(query, true) || file.category.contains(query, true))
-        }.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
     MaterialTheme(
@@ -257,117 +333,135 @@ private fun KdkmpKitApp() {
                     title = {
                         Column {
                             Text(
-                                if (selectedCategory == null) "KDKMP KIT" else displayCategory(selectedCategory!!),
+                                selectedModule?.title ?: selectedCategory?.let(::prettyCategory) ?: "KDKMP KIT",
                                 fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink
                             )
                             Text(
-                                if (selectedCategory == null) "Pusat dokumen & formulir koperasi"
-                                else "${visibleFiles.size} dokumen dalam kelompok ini",
-                                fontSize = 11.sp, color = Muted
+                                when {
+                                    selectedModule != null -> selectedModule!!.name
+                                    selectedCategory != null -> visibleModules.size.toString() + " dokumen"
+                                    activeTab == 0 -> "Panel input dan pengelolaan"
+                                    else -> "Pustaka materi dan panduan"
+                                },
+                                fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
                     navigationIcon = {
-                        if (selectedCategory != null) IconButton(onClick = { selectedCategory = null }) {
-                            Icon(Icons.Outlined.ArrowBack, contentDescription = "Kembali", tint = Ink)
+                        if (selectedModule != null || selectedCategory != null || showSettings) {
+                            IconButton(onClick = {
+                                when {
+                                    showSettings -> showSettings = false
+                                    selectedModule != null -> selectedModule = null
+                                    else -> selectedCategory = null
+                                }
+                            }) {
+                                Icon(Icons.Outlined.ArrowBack, contentDescription = "Kembali", tint = Ink)
+                            }
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showGuide = true }) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = "Panduan", tint = Muted)
-                        }
-                        IconButton(onClick = launchFolderPicker) {
-                            Icon(Icons.Outlined.FolderOpen, contentDescription = "Pilih folder keluaran", tint = Muted)
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = "Pengaturan", tint = Muted)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Canvas)
                 )
+            },
+            bottomBar = {
+                if (selectedModule == null && !showSettings) {
+                    NavigationBar(containerColor = Color.White) {
+                        NavigationBarItem(
+                            selected = activeTab == 0,
+                            onClick = { activeTab = 0; selectedCategory = null; search = "" },
+                            icon = { Icon(Icons.Outlined.Work, null) },
+                            label = { Text("Input") }
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == 1,
+                            onClick = { activeTab = 1; selectedCategory = null; search = "" },
+                            icon = { Icon(Icons.Outlined.LibraryBooks, null) },
+                            label = { Text("Pustaka") }
+                        )
+                        NavigationBarItem(
+                            selected = showSettings,
+                            onClick = { showSettings = true },
+                            icon = { Icon(Icons.Outlined.Settings, null) },
+                            label = { Text("Pengaturan") }
+                        )
+                    }
+                }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
-                if (selectedCategory == null) {
-                    HomeHeader(
-                        fileCount = files.size, categoryCount = categories.size,
-                        hasOutputFolder = !outputTree.isNullOrBlank(),
-                        onImport = launchImport, onChooseFolder = launchFolderPicker
-                    )
-                } else {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(categoryIcon(selectedCategory!!), null, tint = Forest, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(displayCategory(selectedCategory!!), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink)
-                            Text("Templat asli dari paket KDKMP", fontSize = 12.sp, color = Muted)
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                }
-
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Cari nama modul atau dokumen...", color = Muted, fontSize = 13.sp) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = Muted) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Hapus") }
-                    },
-                    singleLine = true, shape = RoundedCornerShape(16.dp)
+            when {
+                showSettings -> SettingsScreen(
+                    Modifier.fillMaxSize().padding(padding),
+                    inputCount = inputModules.size,
+                    libraryCount = libraryModules.size,
+                    templatesReady = TemplateBootstrap.available(context)
                 )
-                Spacer(Modifier.height(16.dp))
-
-                if (files.isEmpty()) {
-                    EmptyKitState(onImport = launchImport)
-                } else if (selectedCategory == null && query.isBlank()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Kelompok modul", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("${categories.size} kelompok", fontSize = 12.sp, color = Muted)
+                selectedModule != null -> {
+                    val module = selectedModule!!
+                    if (module.mode == "input") {
+                        FormEditorScreen(
+                            module = module,
+                            modifier = Modifier.fillMaxSize().padding(padding),
+                            onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } }
+                        )
+                    } else {
+                        ReaderScreen(
+                            module = module,
+                            reader = readers[module.path],
+                            modifier = Modifier.fillMaxSize().padding(padding)
+                        )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2), modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 26.dp)
-                    ) {
-                        gridItems(categories) { category ->
-                            CategoryCard(category) { selectedCategory = category.name }
-                        }
+                }
+                else -> Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
+                    if (selectedCategory == null) {
+                        DashboardHeader(
+                            inputCount = inputModules.size,
+                            libraryCount = libraryModules.size,
+                            activeTab = activeTab
+                        )
+                    } else {
+                        Spacer(Modifier.height(10.dp))
+                        Text(prettyCategory(selectedCategory!!), fontSize = 16.sp, color = Ink, fontWeight = FontWeight.Bold)
+                        Text("Pilih dokumen yang ingin " + if (activeTab == 0) "diisi." else "dibaca.", color = Muted, fontSize = 12.sp)
+                        Spacer(Modifier.height(12.dp))
                     }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(if (query.isNotBlank()) "Hasil pencarian" else "Daftar dokumen", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        Text("${visibleFiles.size} file", fontSize = 12.sp, color = Muted)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (visibleFiles.isEmpty()) {
-                        Surface(
-                            color = Color.White, shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Outlined.Search, null, tint = Muted, modifier = Modifier.size(28.dp))
-                                Spacer(Modifier.height(8.dp))
-                                Text("Dokumen tidak ditemukan", color = Ink, fontWeight = FontWeight.SemiBold)
-                                Text("Coba kata kunci yang berbeda.", color = Muted, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Cari modul atau dokumen...", fontSize = 13.sp, color = Muted) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = Muted) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    if (search.isNotBlank() || selectedCategory != null) {
+                        if (visibleModules.isEmpty()) {
+                            EmptyMessage("Dokumen tidak ditemukan", "Coba kata kunci atau kategori lain.")
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                                items(visibleModules, key = { it.id }) { item ->
+                                    ModuleCard(item) { selectedModule = item }
+                                }
                             }
                         }
                     } else {
-                        LazyColumn(
+                        Text(if (activeTab == 0) "Kelompok input" else "Kategori pustaka", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.height(10.dp))
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
-                            contentPadding = PaddingValues(bottom = 28.dp)
+                            horizontalArrangement = Arrangement.spacedBy(11.dp),
+                            verticalArrangement = Arrangement.spacedBy(11.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
-                            items(visibleFiles, key = { it.relativePath }) { file ->
-                                FileCard(file, showCategory = selectedCategory == null) {
-                                    requestUse(file, launchFolderPicker)
+                            gridItems(categories) { item ->
+                                CategoryCard(item.first, item.second, categoryIcon(item.first)) {
+                                    selectedCategory = item.first
                                 }
                             }
                         }
@@ -376,184 +470,365 @@ private fun KdkmpKitApp() {
             }
         }
     }
-
-    if (isBusy) {
-        AlertDialog(
-            onDismissRequest = {}, confirmButton = {},
-            icon = { CircularProgressIndicator(color = Forest) },
-            title = { Text(busyLabel, fontSize = 15.sp) },
-            text = { Text("Jangan tutup aplikasi sampai proses selesai.", fontSize = 12.sp, color = Muted) }
-        )
-    }
-
-    if (showGuide) {
-        AlertDialog(
-            onDismissRequest = { showGuide = false },
-            confirmButton = { TextButton(onClick = { showGuide = false }) { Text("Mengerti") } },
-            title = { Text("Panduan KDKMP KIT", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    GuideLine("1", "Impor ZIP", "Pilih file ZIP KDKMP KIT yang berisi seluruh folder modul.")
-                    GuideLine("2", "Pilih kelompok", "Buka kelompok sesuai isi paket, lalu pilih dokumen yang akan diisi.")
-                    GuideLine("3", "Isi dokumen", "Pilih Isi / Buka. Aplikasi membuat salinan kerja dan membukanya dengan WPS Office, Microsoft Office, atau pembaca yang sesuai.")
-                    GuideLine("4", "Simpan hasil", "Simpan perubahan di aplikasi pembuka. File tersimpan di folder keluaran yang dipilih.")
-                    Text("Template sumber tidak diedit oleh KDKMP KIT. Salinan kerja mempertahankan nama file dan format aslinya.", fontSize = 12.sp, color = Forest, fontWeight = FontWeight.SemiBold)
-                    Text("Untuk Excel/Word/PPT, pasang aplikasi Office yang dapat membuka dan menyimpan format tersebut. PDF memerlukan aplikasi pembaca/editor PDF.", fontSize = 11.sp, color = Muted)
-                }
-            }
-        )
-    }
-
-    if (pendingReplace != null) {
-        AlertDialog(
-            onDismissRequest = { pendingReplace = null },
-            title = { Text("File hasil sudah ada") },
-            text = { Text("Ganti salinan kerja ${pendingReplace!!.name}? Template asli di dalam aplikasi tetap aman.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val file = pendingReplace
-                    val tree = outputTree
-                    pendingReplace = null
-                    if (file != null && !tree.isNullOrBlank()) copyAndOpen(file, tree, true)
-                }) { Text("Ganti file", color = Forest) }
-            },
-            dismissButton = { TextButton(onClick = { pendingReplace = null }) { Text("Batal") } }
-        )
-    }
 }
 
 @Composable
-private fun HomeHeader(
-    fileCount: Int, categoryCount: Int, hasOutputFolder: Boolean,
-    onImport: () -> Unit, onChooseFolder: () -> Unit
-) {
-    Surface(Modifier.fillMaxWidth(), color = ForestDark, shape = RoundedCornerShape(24.dp)) {
-        Column(Modifier.padding(18.dp)) {
+private fun DashboardHeader(inputCount: Int, libraryCount: Int, activeTab: Int) {
+    Surface(Modifier.fillMaxWidth().padding(top = 6.dp), color = ForestDark, shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.padding(17.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Color(0xFF2B5D50), shape = RoundedCornerShape(14.dp), modifier = Modifier.size(44.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Archive, null, tint = Color.White, modifier = Modifier.size(23.dp))
-                    }
+                Surface(color = Color(0xFF2B5D50), shape = RoundedCornerShape(13.dp), modifier = Modifier.size(42.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Work, null, tint = Color.White, modifier = Modifier.size(23.dp)) }
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(11.dp))
                 Column {
-                    Text("KDKMP DOCUMENT KIT", fontSize = 10.sp, color = Color(0xFFBFD7CC), fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Text("Semua dokumen dalam satu tempat.", fontSize = 16.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("KDKMP DOCUMENT KIT", fontSize = 10.sp, color = Color(0xFFBFD7CC), fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("Kerja dan belajar dalam satu aplikasi.", fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
-            }
-            Spacer(Modifier.height(15.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Metric("${fileCount}", "Dokumen")
-                Metric("${categoryCount}", "Kelompok")
-                Metric(if (hasOutputFolder) "Siap" else "Belum", "Folder hasil")
             }
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Button(
-                    onClick = onImport,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = ForestDark),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Outlined.Archive, null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Impor ZIP", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = onChooseFolder,
-                    border = BorderStroke(1.dp, Color(0xFF799B8E)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Outlined.Folder, null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Folder hasil", fontSize = 12.sp)
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Metric(inputCount.toString(), "Dokumen input")
+                Metric(libraryCount.toString(), "Bahan pustaka")
+                Metric("Offline", "Penyimpanan")
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (activeTab == 0) "Isi melalui formulir sederhana. Hasil disusun ke template sumber."
+                else "Baca pedoman, buku saku, SOP, dan materi pembelajaran di dalam aplikasi.",
+                fontSize = 11.sp, color = Color(0xFFD0E4DA), lineHeight = 16.sp
+            )
         }
     }
-    Spacer(Modifier.height(12.dp))
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mint).padding(11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Outlined.CheckCircle, null, tint = Forest, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Template asli aman. Aplikasi bekerja menggunakan salinan dokumen.", fontSize = 11.sp, color = ForestDark)
-    }
-    Spacer(Modifier.height(17.dp))
+    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
 private fun Metric(value: String, label: String) {
     Column {
-        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Text(label, color = Color(0xFFBFD7CC), fontSize = 10.sp)
     }
 }
 
 @Composable
-private fun CategoryCard(category: KitCategory, onClick: () -> Unit) {
+private fun CategoryCard(name: String, count: Int, icon: ImageVector, onClick: () -> Unit) {
     Card(
-        onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 126.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 126.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Line), shape = RoundedCornerShape(18.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        border = BorderStroke(1.dp, Line),
+        shape = RoundedCornerShape(17.dp),
+        elevation = CardDefaults.cardElevation(0.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Surface(color = Mint, shape = RoundedCornerShape(12.dp), modifier = Modifier.size(39.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(category.icon, null, tint = Forest, modifier = Modifier.size(21.dp))
-                }
+        Column(Modifier.padding(14.dp)) {
+            Surface(color = Mint, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(39.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(icon, null, tint = Forest, modifier = Modifier.size(21.dp)) }
             }
-            Spacer(Modifier.height(12.dp))
-            Text(displayCategory(category.name), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("${category.count} dokumen", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                Icon(Icons.Outlined.ArrowForward, null, tint = Forest, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.height(11.dp))
+            Text(prettyCategory(name), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(count.toString() + " dokumen", fontSize = 11.sp, color = Muted, modifier = Modifier.weight(1f))
+                Icon(Icons.Outlined.ArrowForward, null, tint = Forest, modifier = Modifier.size(15.dp))
             }
         }
     }
 }
 
 @Composable
-private fun FileCard(file: KitFile, showCategory: Boolean, onUse: () -> Unit) {
-    val tint = extensionColor(file.extension)
+private fun ModuleCard(module: KitModule, onClick: () -> Unit) {
+    val icon = when (module.extension) {
+        "xlsx" -> Icons.Outlined.TableChart
+        "pdf" -> Icons.Outlined.PictureAsPdf
+        else -> Icons.Outlined.Description
+    }
     Surface(
-        Modifier.fillMaxWidth(), color = Color.White,
-        shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Line)
+        Modifier.fillMaxWidth().clickable { onClick() },
+        color = Color.White, shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Line)
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = tint.copy(alpha = 0.11f), shape = RoundedCornerShape(12.dp), modifier = Modifier.size(43.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(extensionIcon(file.extension), null, tint = tint, modifier = Modifier.size(22.dp))
-                }
+            Surface(color = Mint, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(42.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(icon, null, tint = Forest, modifier = Modifier.size(21.dp)) }
             }
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
-                Text(file.name, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    buildString {
-                        append(file.extension.uppercase(Locale.ROOT))
-                        append(" • ")
-                        append(formatBytes(file.source.length()))
-                        if (showCategory) { append(" • "); append(displayCategory(file.category)) }
+                Text(module.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(module.name + " • " + module.extension.uppercase(Locale.ROOT), fontSize = 10.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Outlined.ArrowForward, null, tint = Forest, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(modifier: Modifier, inputCount: Int, libraryCount: Int, templatesReady: Boolean) {
+    Column(modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Pengaturan aplikasi", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Line)) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Isi paket", fontWeight = FontWeight.Bold, color = Ink)
+                Text("$inputCount dokumen input dan $libraryCount bahan pustaka terdaftar.", fontSize = 12.sp, color = Muted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (templatesReady) Icons.Outlined.CheckCircle else Icons.Outlined.Folder, null, tint = if (templatesReady) Forest else Color(0xFFC58A36))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (templatesReady) "Template asli tersedia di penyimpanan aplikasi." else "Paket template asli belum tersedia di build ini.", fontSize = 12.sp, color = Ink)
+                }
+            }
+        }
+        Surface(color = Mint, shape = RoundedCornerShape(15.dp)) {
+            Text(
+                "Data formulir disimpan lokal di perangkat. Ekspor memakai salinan dokumen sumber; file contoh di dalam aplikasi tidak ditimpa.",
+                Modifier.padding(14.dp), fontSize = 12.sp, color = ForestDark, lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val templatesReady = remember { TemplateBootstrap.available(context) }
+    val schema = module.schema
+    val isXlsx = schema.get("type")?.asString == "xlsx"
+    val sheets = remember(module.id) {
+        if (isXlsx) schema.getAsJsonArray("sheets")?.toList()?.map { it.asJsonObject } ?: emptyList()
+        else emptyList()
+    }
+    var selectedSheetName by remember(module.id) { mutableStateOf(sheets.firstOrNull()?.get("name")?.asString ?: "") }
+    val selectedSheet = remember(sheets, selectedSheetName) { sheets.firstOrNull { it.get("name")?.asString == selectedSheetName } }
+    val formKey = module.id + if (isXlsx) "::" + selectedSheetName else ""
+    val fields = remember(module.id, selectedSheetName) { buildFields(schema, selectedSheet, isXlsx) }
+    val values = remember(formKey) { mutableStateMapOf<String, String>() }
+    val records = remember(formKey) { mutableStateListOf<Map<String, String>>() }
+    var loaded by remember(formKey) { mutableStateOf(false) }
+    LaunchedEffect(formKey) {
+        values.clear()
+        records.clear()
+        val raw = FormStore.read(context, formKey)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JsonParser.parseString(raw).asJsonArray
+                arr.forEach { item ->
+                    val map = mutableMapOf<String, String>()
+                    item.asJsonObject.entrySet().forEach { (k, v) -> map[k] = if (v.isJsonNull) "" else v.asString }
+                    records.add(map)
+                }
+            } catch (_: Exception) { }
+        }
+        if (!isXlsx && records.isNotEmpty()) values.putAll(records.first())
+        loaded = true
+    }
+
+    val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mimeFor(module.extension))) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val bytes = withContextIO {
+                        TemplateExporter.export(context, module, schema, if (isXlsx) mapOf(selectedSheetName to records.toList()) else mapOf("" to listOf(values.toMap())))
+                    }
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                        ?: throw IOException("Tidak dapat menulis file hasil.")
+                    onMessage("File berhasil dibuat dengan template asli.")
+                } catch (e: Exception) {
+                    onMessage(e.localizedMessage ?: "Ekspor gagal.")
+                }
+            }
+        }
+    }
+
+    Column(modifier.padding(horizontal = 17.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Surface(color = Mint, shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CheckCircle, null, tint = Forest, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Isi form saja. Format dokumen sumber dipertahankan saat diekspor.", fontSize = 11.sp, color = ForestDark)
+            }
+        }
+        if (isXlsx && sheets.size > 1) {
+            Spacer(Modifier.height(10.dp))
+            SheetSelector(sheets.mapNotNull { it.get("name")?.asString }, selectedSheetName) { selectedSheetName = it }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(if (isXlsx) "Formulir data" else "Formulir pengisian", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink)
+        Text(
+            if (isXlsx) "Setiap penyimpanan menambahkan satu baris data ke template."
+            else "Masukkan data pada kolom yang tersedia. Isi akan ditempatkan ke bagian kosong template.",
+            fontSize = 11.sp, color = Muted
+        )
+        Spacer(Modifier.height(10.dp))
+
+        if (!loaded) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Forest) }
+        } else if (fields.isEmpty()) {
+            EmptyMessage("Form belum tersedia", "Dokumen ini memerlukan pemetaan kolom khusus sebelum dapat diisi melalui aplikasi.")
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 15.dp)
+            ) {
+                items(fields, key = { it.key }) { field ->
+                    SimpleField(field, values[field.key].orEmpty()) { values[field.key] = it }
+                }
+            }
+            if (isXlsx) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(records.size.toString() + " baris tersimpan untuk sheet ini", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        val clean = values.filterValues { it.isNotBlank() }.toMap()
+                        if (clean.isEmpty()) onMessage("Isi setidaknya satu kolom sebelum menambah baris.")
+                        else {
+                            records.add(clean)
+                            values.clear()
+                            onMessage("Baris ditambahkan.")
+                        }
+                    }) { Text("Tambah baris") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (isXlsx && values.values.any { it.isNotBlank() }) records.add(values.filterValues { it.isNotBlank() }.toMap())
+                        val arr = JsonArray()
+                        (if (isXlsx) records.toList() else listOf(values.toMap())).forEach { map ->
+                            val obj = JsonObject()
+                            map.forEach { (k, v) -> obj.addProperty(k, v) }
+                            arr.add(obj)
+                        }
+                        FormStore.write(context, formKey, arr.toString())
+                        onMessage("Draft tersimpan di perangkat.")
                     },
-                    color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(7.dp))
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Simpan draft", fontSize = 12.sp) }
+
                 Button(
-                    onClick = onUse, colors = ButtonDefaults.buttonColors(containerColor = Forest),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text("Isi / Buka", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Outlined.OpenInNew, null, modifier = Modifier.size(13.dp))
+                    onClick = {
+                        if (!templatesReady) {
+                            onMessage("Template asli belum dibundel pada APK ini; ekspor belum dapat dilakukan.")
+                        } else {
+                            val arr = JsonArray()
+                            if (isXlsx) {
+                                val all = records.toMutableList()
+                                if (values.values.any { it.isNotBlank() }) all.add(values.filterValues { it.isNotBlank() }.toMap())
+                                if (all.isEmpty()) {
+                                    onMessage("Tambahkan data terlebih dahulu.")
+                                    return@Button
+                                }
+                                all.forEach { map ->
+                                    val obj = JsonObject(); map.forEach { (k,v) -> obj.addProperty(k,v) }; arr.add(obj)
+                                }
+                            } else {
+                                if (values.values.none { it.isNotBlank() }) {
+                                    onMessage("Isi formulir terlebih dahulu.")
+                                    return@Button
+                                }
+                                val obj = JsonObject(); values.forEach { (k,v) -> obj.addProperty(k,v) }; arr.add(obj)
+                            }
+                            val payload = JsonArray()
+                            if (isXlsx) {
+                                val all = records.toMutableList()
+                                if (values.values.any { it.isNotBlank() }) all.add(values.filterValues { it.isNotBlank() }.toMap())
+                                all.forEach { m -> val o=JsonObject(); m.forEach { (k,v)->o.addProperty(k,v) }; payload.add(o) }
+                            } else {
+                                val o=JsonObject(); values.forEach { (k,v)->o.addProperty(k,v) }; payload.add(o)
+                            }
+                            FormStore.write(context, formKey, payload.toString())
+                            createDocument.launch(suggestedName(module))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Forest),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Ekspor " + module.extension.uppercase(Locale.ROOT), fontSize = 12.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetSelector(names: List<String>, selected: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+            Text(selected, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+            Text("Pilih sheet")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            names.forEach { name ->
+                DropdownMenuItem(text = { Text(name) }, onClick = { onSelect(name); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimpleField(field: InputField, value: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(field.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        if (field.type == "select" && field.options.isNotEmpty()) {
+            var expanded by remember(field.key) { mutableStateOf(false) }
+            Box {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {},
+                    modifier = Modifier.fillMaxWidth().clickable { expanded = true },
+                    readOnly = true,
+                    placeholder = { Text("Pilih " + field.label.lowercase(Locale.ROOT), color = Muted, fontSize = 12.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    trailingIcon = { Text("⌄", color = Muted) }
+                )
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    field.options.forEach { option ->
+                        DropdownMenuItem(text = { Text(option) }, onClick = { onChange(option); expanded = false })
+                    }
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(when (field.type) {
+                    "date" -> "YYYY-MM-DD"
+                    "time" -> "HH:MM"
+                    "number" -> "Masukkan angka"
+                    else -> "Masukkan " + field.label.lowercase(Locale.ROOT)
+                }, fontSize = 12.sp, color = Muted) },
+                singleLine = field.type != "multiline",
+                minLines = if (field.type == "multiline") 3 else 1,
+                shape = RoundedCornerShape(12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReaderScreen(module: KitModule, reader: ReaderContent?, modifier: Modifier) {
+    Column(modifier.padding(17.dp)) {
+        Surface(color = Color.White, shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Line)) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Book, null, tint = Forest)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(module.title, fontWeight = FontWeight.Bold, color = Ink, fontSize = 14.sp)
+                        Text(module.extension.uppercase(Locale.ROOT) + " • Bahan bacaan", color = Muted, fontSize = 10.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Divider(color = Line)
+                Spacer(Modifier.height(8.dp))
+                if (reader?.scanned == true) {
+                    Text("Dokumen sumber berupa halaman gambar/scan. Pembaca internal membutuhkan halaman asli yang dibundel agar tampilan visualnya dapat ditampilkan.", fontSize = 12.sp, color = Muted, lineHeight = 18.sp)
+                } else if (reader?.content.isNullOrBlank()) {
+                    Text("Isi materi belum tersedia dalam indeks bacaan aplikasi.", fontSize = 12.sp, color = Muted)
+                } else {
+                    Text(reader!!.content!!, fontSize = 12.sp, color = Ink, lineHeight = 19.sp)
                 }
             }
         }
@@ -561,221 +836,336 @@ private fun FileCard(file: KitFile, showCategory: Boolean, onUse: () -> Unit) {
 }
 
 @Composable
-private fun EmptyKitState(onImport: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(color = Mint, shape = CircleShape, modifier = Modifier.size(76.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.FolderOpen, null, tint = Forest, modifier = Modifier.size(34.dp))
-            }
-        }
-        Spacer(Modifier.height(15.dp))
-        Text("Paket modul belum diimpor", fontWeight = FontWeight.Bold, color = Ink, fontSize = 16.sp)
-        Spacer(Modifier.height(5.dp))
-        Text(
-            "Pilih ZIP KDKMP KIT dari penyimpanan perangkat untuk memuat seluruh kelompok dan dokumennya.",
-            color = Muted, fontSize = 12.sp, lineHeight = 18.sp
-        )
-        Spacer(Modifier.height(15.dp))
-        Button(onClick = onImport, colors = ButtonDefaults.buttonColors(containerColor = Forest), shape = RoundedCornerShape(13.dp)) {
-            Icon(Icons.Outlined.Archive, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Pilih file ZIP")
+private fun EmptyMessage(title: String, message: String) {
+    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Outlined.Folder, null, tint = Muted, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(title, color = Ink, fontWeight = FontWeight.Bold)
+            Text(message, color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
         }
     }
 }
 
-@Composable
-private fun GuideLine(number: String, title: String, description: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Surface(color = Mint, shape = CircleShape, modifier = Modifier.size(25.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(number, color = Forest, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(Modifier.width(9.dp))
-        Column {
-            Text(title, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 13.sp)
-            Text(description, color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+private fun buildFields(schema: JsonObject, selectedSheet: JsonObject?, isXlsx: Boolean): List<InputField> {
+    if (isXlsx) {
+        val fields = selectedSheet?.getAsJsonArray("fields") ?: JsonArray()
+        return fields.map { el ->
+            val o = el.asJsonObject
+            InputField(o.get("column").asString, o.get("label").asString, o.get("type")?.asString ?: "text")
         }
     }
-}
-
-private fun loadKitFiles(context: Context): List<KitFile> {
-    val root = File(context.filesDir, "kdkmp_templates")
-    if (!root.exists()) return emptyList()
-    return root.walkTopDown().filter { it.isFile }.map { file ->
-        val relative = file.relativeTo(root).invariantSeparatorsPath
-        val category = relative.substringBefore('/', "LAINNYA").trim().ifBlank { "LAINNYA" }
-        KitFile(file, relative, category)
-    }.toList()
-}
-
-private fun importKitZip(context: Context, uri: Uri): Int {
-    val staging = File(context.filesDir, "kdkmp_import_staging")
-    val current = File(context.filesDir, "kdkmp_templates")
-    val backup = File(context.filesDir, "kdkmp_templates_backup")
-    staging.deleteRecursively()
-    if (!staging.mkdirs() && !staging.exists()) throw IOException("Tidak dapat membuat folder sementara.")
-
-    var extracted = 0
-    var totalBytes = 0L
-    val maxTotalBytes = 350L * 1024L * 1024L
-    val maxEntryBytes = 100L * 1024L * 1024L
-    val input = context.contentResolver.openInputStream(uri) ?: throw IOException("File ZIP tidak dapat dibuka.")
-
-    try {
-        ZipInputStream(BufferedInputStream(input)).use { zip ->
-            var entry = zip.nextEntry
-            var entriesSeen = 0
-            while (entry != null) {
-                entriesSeen++
-                if (entriesSeen > 5000) throw IOException("ZIP berisi terlalu banyak entri.")
-                val normalized = entry.name.replace('\\', '/').trimStart('/')
-                val segments = normalized.split('/')
-                if (normalized.isNotBlank() && segments.none { it == ".." }) {
-                    val target = File(staging, normalized)
-                    val canonicalRoot = staging.canonicalFile
-                    val canonicalTarget = target.canonicalFile
-                    if (canonicalTarget.path.startsWith(canonicalRoot.path + File.separator) || canonicalTarget == canonicalRoot) {
-                        if (entry.isDirectory) target.mkdirs() else {
-                            target.parentFile?.mkdirs()
-                            var entryBytes = 0L
-                            BufferedOutputStream(FileOutputStream(target)).use { output ->
-                                val buffer = ByteArray(16 * 1024)
-                                while (true) {
-                                    val read = zip.read(buffer)
-                                    if (read < 0) break
-                                    entryBytes += read
-                                    totalBytes += read
-                                    if (entryBytes > maxEntryBytes || totalBytes > maxTotalBytes) {
-                                        throw IOException("Ukuran hasil ekstrak melebihi batas aman.")
-                                    }
-                                    output.write(buffer, 0, read)
-                                }
-                            }
-                            if (target.length() > 0L || entry.size == 0L) extracted++
+    val result = mutableListOf<InputField>()
+    when (schema.get("type")?.asString) {
+        "docx" -> {
+            val tables = schema.getAsJsonArray("tables") ?: JsonArray()
+            tables.forEach { tEl ->
+                val t = tEl.asJsonObject
+                val tableNo = t.get("table").asInt
+                val simpleFields = t.getAsJsonArray("fields") ?: JsonArray()
+                simpleFields.forEach { fEl ->
+                    val f = fEl.asJsonObject
+                    if (f.has("key")) {
+                        val options = f.getAsJsonArray("options")?.map { it.asString } ?: emptyList()
+                        result.add(InputField(f.get("key").asString, f.get("label").asString, f.get("type")?.asString ?: "text", options))
+                    }
+                }
+                val header = t.getAsJsonArray("header")
+                val blankRows = t.getAsJsonArray("blankRows")
+                if (header != null && blankRows != null) {
+                    val columns = t.getAsJsonArray("fields") ?: JsonArray()
+                    blankRows.forEachIndexed { rowIndex, rowEl ->
+                        val actualRow = rowEl.asInt
+                        columns.forEach { colEl ->
+                            val col = colEl.asJsonObject
+                            val column = col.get("column").asInt
+                            val label = col.get("label").asString
+                            val key = "t" + tableNo + "r" + actualRow + "c" + column
+                            result.add(InputField(key, label + " • Baris " + (rowIndex + 1), col.get("type")?.asString ?: "text"))
                         }
                     }
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
             }
         }
-    } catch (e: Exception) {
-        staging.deleteRecursively()
-        throw e
-    }
-
-    if (extracted == 0) {
-        staging.deleteRecursively()
-        throw IOException("Tidak ada dokumen yang dapat diimpor dari ZIP.")
-    }
-    backup.deleteRecursively()
-    if (current.exists() && !current.renameTo(backup)) {
-        staging.deleteRecursively()
-        throw IOException("Tidak dapat mengganti paket modul lama.")
-    }
-    if (!staging.renameTo(current)) {
-        if (backup.exists()) backup.renameTo(current)
-        throw IOException("Gagal menyimpan hasil impor.")
-    }
-    backup.deleteRecursively()
-    return extracted
-}
-
-private fun outputFolder(context: Context, treeUri: Uri, category: String): DocumentFile {
-    val root = DocumentFile.fromTreeUri(context, treeUri) ?: throw IOException("Folder keluaran tidak valid.")
-    if (!root.canWrite()) throw IOException("Folder keluaran tidak memiliki izin tulis.")
-    val safeCategory = category.replace("/", "_").trim().ifBlank { "LAINNYA" }
-    return root.findFile(safeCategory) ?: root.createDirectory(safeCategory)
-        ?: throw IOException("Tidak dapat membuat folder ${safeCategory}.")
-}
-
-private fun outputFileExists(context: Context, treeUri: Uri, item: KitFile): Boolean {
-    return outputFolder(context, treeUri, item.category).findFile(item.name) != null
-}
-
-private fun copyTemplateToFolder(context: Context, treeUri: Uri, item: KitFile, replace: Boolean): Uri {
-    val folder = outputFolder(context, treeUri, item.category)
-    val existing = folder.findFile(item.name)
-    if (existing != null) {
-        if (!replace) throw IOException("File hasil sudah ada.")
-        if (!existing.delete()) throw IOException("Tidak dapat mengganti file hasil yang lama.")
-    }
-    val created = folder.createFile(mimeFor(item.extension), item.name)
-        ?: throw IOException("Tidak dapat membuat file keluaran.")
-    try {
-        FileInputStream(item.source).use { input ->
-            context.contentResolver.openOutputStream(created.uri, "wt")?.use { output ->
-                input.copyTo(output)
-            } ?: throw IOException("Tidak dapat menulis file keluaran.")
+        "pdf" -> {
+            schema.getAsJsonArray("fields")?.forEach { fEl ->
+                val f = fEl.asJsonObject
+                result.add(InputField(f.get("key").asString, f.get("label").asString, f.get("type")?.asString ?: "text"))
+            }
         }
-    } catch (e: Exception) {
-        created.delete()
-        throw e
     }
-    return created.uri
+    return result.distinctBy { it.key }
 }
 
-private fun displayCategory(name: String): String = when (name.trim()) {
-    "ADMINISTRASI KARYAWAN DAN SDM" -> "Administrasi Karyawan & SDM"
-    "BUKU ADMINISTRASI KDKMP" -> "Buku Administrasi KDKMP"
+private object TemplateExporter {
+    fun export(context: Context, module: KitModule, schema: JsonObject, recordsBySheet: Map<String, List<Map<String, String>>>): ByteArray {
+        val template = TemplateBootstrap.source(context, module.path)
+        return when (module.extension) {
+            "xlsx" -> exportXlsx(template, schema, recordsBySheet)
+            "docx" -> exportDocx(template, recordsBySheet[""].orEmpty().firstOrNull().orEmpty(), schema)
+            "pdf" -> exportPdf(template, recordsBySheet[""].orEmpty().firstOrNull().orEmpty())
+            else -> throw IOException("Format ini belum didukung untuk ekspor.")
+        }
+    }
+
+    private fun exportXlsx(template: File, schema: JsonObject, recordsBySheet: Map<String, List<Map<String, String>>>): ByteArray {
+        val sheetSchemas = schema.getAsJsonArray("sheets") ?: JsonArray()
+        val sheetsByPath = sheetSchemas.associate { s ->
+            val o = s.asJsonObject
+            o.get("sheetPath").asString to o
+        }
+        val out = ByteArrayOutputStream()
+        ZipInputStream(FileInputStream(template)).use { input ->
+            ZipOutputStream(out).use { zipOut ->
+                var entry = input.nextEntry
+                while (entry != null) {
+                    val data = input.readBytes()
+                    val sheet = sheetsByPath[entry.name]
+                    val updated = if (sheet != null) {
+                        val sheetName = sheet.get("name").asString
+                        val rows = recordsBySheet[sheetName].orEmpty()
+                        if (rows.isNotEmpty()) patchWorksheet(data, sheet, rows) else data
+                    } else data
+                    val newEntry = ZipEntry(entry.name)
+                    newEntry.time = entry.time
+                    zipOut.putNextEntry(newEntry)
+                    zipOut.write(updated)
+                    zipOut.closeEntry()
+                    input.closeEntry()
+                    entry = input.nextEntry
+                }
+                zipOut.finish()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun patchWorksheet(bytes: ByteArray, schema: JsonObject, records: List<Map<String, String>>): ByteArray {
+        val doc = parseXml(bytes)
+        val startRow = schema.get("startRow").asInt
+        val headerRow = schema.get("headerRow").asInt
+        val fields = schema.getAsJsonArray("fields") ?: JsonArray()
+        records.forEachIndexed { index, record ->
+            val rowNo = startRow + index
+            fields.forEach { fEl ->
+                val f = fEl.asJsonObject
+                val column = f.get("column").asString
+                val value = record[column] ?: return@forEach
+                writeCell(doc, column + rowNo, value, f.get("type")?.asString ?: "text")
+            }
+        }
+        return serializeXml(doc)
+    }
+
+    private fun writeCell(doc: Document, ref: String, value: String, type: String) {
+        val ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val cells = doc.getElementsByTagNameNS(ns, "c")
+        var cell: Element? = null
+        for (i in 0 until cells.length) {
+            val el = cells.item(i) as Element
+            if (el.getAttribute("r") == ref) { cell = el; break }
+        }
+        if (cell == null) {
+            val match = Regex("^([A-Z]+)([0-9]+)$").find(ref) ?: return
+            val rowNo = match.groupValues[2]
+            val rows = doc.getElementsByTagNameNS(ns, "row")
+            var row: Element? = null
+            for (i in 0 until rows.length) {
+                val candidate = rows.item(i) as Element
+                if (candidate.getAttribute("r") == rowNo) { row = candidate; break }
+            }
+            if (row == null) {
+                val sheetData = doc.getElementsByTagNameNS(ns, "sheetData").item(0) as Element
+                row = doc.createElementNS(ns, "row")
+                row.setAttribute("r", rowNo)
+                sheetData.appendChild(row)
+            }
+            cell = doc.createElementNS(ns, "c")
+            cell.setAttribute("r", ref)
+            row.appendChild(cell)
+        }
+        if (cell.getElementsByTagNameNS(ns, "f").length > 0) return
+        while (cell.hasChildNodes()) cell.removeChild(cell.firstChild)
+        if (type == "number") {
+            cell.removeAttribute("t")
+            val v = doc.createElementNS(ns, "v")
+            v.textContent = value.trim().replace(",", ".")
+            cell.appendChild(v)
+        } else if (type == "date") {
+            val serial = excelDateSerial(value)
+            cell.removeAttribute("t")
+            val v = doc.createElementNS(ns, "v")
+            v.textContent = serial ?: value
+            cell.appendChild(v)
+        } else if (type == "time") {
+            val fraction = excelTimeFraction(value)
+            cell.removeAttribute("t")
+            val v = doc.createElementNS(ns, "v")
+            v.textContent = fraction ?: value
+            cell.appendChild(v)
+        } else {
+            cell.setAttribute("t", "inlineStr")
+            val inline = doc.createElementNS(ns, "is")
+            val t = doc.createElementNS(ns, "t")
+            t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
+            t.textContent = value
+            inline.appendChild(t)
+            cell.appendChild(inline)
+        }
+    }
+
+    private fun excelDateSerial(value: String): String? = try {
+        val formats = listOf("yyyy-MM-dd", "dd/MM/yyyy", "dd-MM-yyyy")
+        val date = formats.asSequence().mapNotNull { fmt -> try { SimpleDateFormat(fmt, Locale.US).apply { isLenient = false }.parse(value) } catch (_: Exception) { null } }.first()
+        val base = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse("1899-12-30")!!
+        ((date.time - base.time) / 86400000.0).toString()
+    } catch (_: Exception) { null }
+
+    private fun excelTimeFraction(value: String): String? = try {
+        val parts = value.split(":")
+        (parts[0].toDouble() / 24.0 + parts[1].toDouble() / 1440.0).toString()
+    } catch (_: Exception) { null }
+
+    private fun exportDocx(template: File, values: Map<String, String>, schema: JsonObject): ByteArray {
+        val tablesSchema = schema.getAsJsonArray("tables") ?: JsonArray()
+        val mappings = mutableListOf<Triple<Int, Int, Int>>()
+        values.forEach { (key, value) ->
+            if (value.isBlank()) return@forEach
+            val m = Regex("^t(\\d+)r(\\d+)c(\\d+)$").find(key) ?: return@forEach
+            mappings.add(Triple(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()))
+        }
+        val targets = values.entries.mapNotNull { (key, value) ->
+            if (value.isBlank()) null else {
+                val m = Regex("^t(\\d+)r(\\d+)c(\\d+)$").find(key) ?: return@mapNotNull null
+                Quad(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(), value)
+            }
+        }
+        val out = ByteArrayOutputStream()
+        ZipInputStream(FileInputStream(template)).use { input ->
+            ZipOutputStream(out).use { zipOut ->
+                var entry = input.nextEntry
+                while (entry != null) {
+                    var data = input.readBytes()
+                    if (entry.name == "word/document.xml" && targets.isNotEmpty()) {
+                        val doc = parseXml(data)
+                        val tableNodes = doc.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tbl")
+                        targets.forEach { target ->
+                            val table = tableNodes.item(target.a) as? Element ?: return@forEach
+                            val rows = table.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tr")
+                            val row = rows.item(target.b) as? Element ?: return@forEach
+                            val cells = row.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tc")
+                            val cell = cells.item(target.c) as? Element ?: return@forEach
+                            replaceWordCellText(doc, cell, target.value)
+                        }
+                        data = serializeXml(doc)
+                    }
+                    val newEntry = ZipEntry(entry.name)
+                    newEntry.time = entry.time
+                    zipOut.putNextEntry(newEntry)
+                    zipOut.write(data)
+                    zipOut.closeEntry()
+                    input.closeEntry()
+                    entry = input.nextEntry
+                }
+                zipOut.finish()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private data class Quad(val a: Int, val b: Int, val c: Int, val value: String)
+
+    private fun replaceWordCellText(doc: Document, cell: Element, value: String) {
+        val ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val texts = cell.getElementsByTagNameNS(ns, "t")
+        if (texts.length > 0) {
+            texts.item(0).textContent = value
+            for (i in 1 until texts.length) texts.item(i).textContent = ""
+        } else {
+            val paragraph = cell.getElementsByTagNameNS(ns, "p").item(0) as? Element ?: return
+            val run = doc.createElementNS(ns, "w:r")
+            val text = doc.createElementNS(ns, "w:t")
+            text.textContent = value
+            run.appendChild(text)
+            paragraph.appendChild(run)
+        }
+    }
+
+    private fun exportPdf(template: File, values: Map<String, String>): ByteArray {
+        val out = ByteArrayOutputStream()
+        PDDocument.load(template).use { pdf ->
+            if (pdf.numberOfPages > 0) {
+                val page = pdf.getPage(0)
+                val coords = mapOf(
+                    "namaKoperasi" to 306f, "desa" to 284f, "kecamatan" to 262f,
+                    "kabupaten" to 240f, "tanggalKunjungan" to 218f, "alamatGerai" to 197f,
+                    "kontakNarasumber" to 167f, "petugasTni" to 116f
+                )
+                PDPageContentStream(pdf, page, AppendMode.APPEND, true, true).use { stream ->
+                    stream.setFont(PDType1Font.HELVETICA, 8f)
+                    coords.forEach { (key, y) ->
+                        val value = values[key]?.trim().orEmpty()
+                        if (value.isNotBlank()) {
+                            stream.beginText()
+                            stream.newLineAtOffset(272f, y)
+                            stream.showText(value.replace("–", "-").replace("’", "'").replace("“", "\"").replace("”", "\"").take(55))
+                            stream.endText()
+                        }
+                    }
+                }
+            }
+            pdf.save(out)
+        }
+        return out.toByteArray()
+    }
+
+    private fun parseXml(bytes: ByteArray): Document {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+    }
+
+    private fun serializeXml(doc: Document): ByteArray {
+        val output = ByteArrayOutputStream()
+        val transformer = TransformerFactory.newInstance().newTransformer()
+        transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8")
+        transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no")
+        transformer.transform(DOMSource(doc), StreamResult(output))
+        return output.toByteArray()
+    }
+}
+
+private fun prettyCategory(category: String): String = when (category) {
     "PENGELOLAAN STOK DAN BARANG" -> "Pengelolaan Stok & Barang"
+    "ADMINISTRASI KARYAWAN DAN SDM" -> "Administrasi Karyawan & SDM"
     "PELAPORAN DAN EVALUASI" -> "Pelaporan & Evaluasi"
     "OPERASIONAL MANAJER KDKMP" -> "Operasional Manajer KDKMP"
+    "BUKU ADMINISTRASI KDKMP" -> "Buku Administrasi KDKMP"
     "VERVAL SAPRAS KDKMP" -> "Verval Sarpras KDKMP"
     "DOKUMEN PENDUKUNG" -> "Dokumen Pendukung"
     "MATERI ONBOARDING" -> "Materi Onboarding"
     "STRUKTUR KDKMP" -> "Struktur Organisasi KDKMP"
     "KEUANGAN KDKMP" -> "Keuangan KDKMP"
     "BUKU SAKU KDKMP" -> "Buku Saku KDKMP"
-    else -> name.trim()
+    else -> category
 }
 
-private fun categoryIcon(name: String): ImageVector = when (name.trim()) {
+private fun categoryIcon(category: String): ImageVector = when (category) {
+    "PENGELOLAAN STOK DAN BARANG" -> Icons.Outlined.Inventory2
     "ADMINISTRASI KARYAWAN DAN SDM" -> Icons.Outlined.Groups
     "BUKU ADMINISTRASI KDKMP" -> Icons.Outlined.Book
-    "PENGELOLAAN STOK DAN BARANG" -> Icons.Outlined.Inventory2
-    "PELAPORAN DAN EVALUASI" -> Icons.Outlined.Assignment
-    "OPERASIONAL MANAJER KDKMP" -> Icons.Outlined.Business
-    "VERVAL SAPRAS KDKMP" -> Icons.Outlined.CheckCircle
-    "DOKUMEN PENDUKUNG" -> Icons.Outlined.Folder
-    "MATERI ONBOARDING" -> Icons.Outlined.Presentation
-    "STRUKTUR KDKMP" -> Icons.Outlined.Groups
     "KEUANGAN KDKMP" -> Icons.Outlined.TableChart
-    "BUKU SAKU KDKMP" -> Icons.Outlined.Book
     else -> Icons.Outlined.Folder
 }
 
-private fun extensionIcon(extension: String): ImageVector = when (extension.lowercase(Locale.ROOT)) {
-    "xlsx", "xls", "csv" -> Icons.Outlined.TableChart
-    "docx", "doc" -> Icons.Outlined.Description
-    "pdf" -> Icons.Outlined.PictureAsPdf
-    "pptx", "ppt" -> Icons.Outlined.Presentation
-    else -> Icons.Outlined.InsertDriveFile
-}
-
-private fun extensionColor(extension: String): Color = when (extension.lowercase(Locale.ROOT)) {
-    "xlsx", "xls", "csv" -> Color(0xFF1C8B61)
-    "docx", "doc" -> Color(0xFF326BC4)
-    "pdf" -> Color(0xFFC44F45)
-    "pptx", "ppt" -> Color(0xFFD17A2D)
-    else -> Muted
-}
-
-private fun mimeFor(extension: String): String = when (extension.lowercase(Locale.ROOT)) {
+private fun suggestedName(module: KitModule): String = File(module.name).name
+private fun mimeFor(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
     "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    "xls" -> "application/vnd.ms-excel"
     "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    "doc" -> "application/msword"
     "pdf" -> "application/pdf"
     "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    "ppt" -> "application/vnd.ms-powerpoint"
     else -> "application/octet-stream"
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format(Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> String.format(Locale.getDefault(), "%.0f KB", bytes / 1024.0)
-    else -> "${bytes} B"
-}
+private suspend fun <T> withContextIO(block: () -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }

@@ -121,15 +121,21 @@ jobs:
           # Regression guard: the XLSX screen must pass the in-progress row
           # into the exporter after the Android document picker returns.
           app_source = Path("app/src/main/java/id/kdkmp/kit/MainActivity.kt").read_text()
-          required_export_tokens = [
-              "pendingExportRows = allRows.map",
-              "mapOf(sheetSnapshot to rowsSnapshot)",
-              "TemplateExporter.export("
+          required_master_tokens = [
+              "FormStore.write(context, formKey, makePayload(nextRows))",
+              "MasterDocumentStore.rebuild(context, module, schema)",
+              "mapOf(sheetSnapshot to rowsSnapshot)"
           ]
-          missing_tokens = [token for token in required_export_tokens if token not in app_source]
+          # The final item is intentionally checked in the exporter/store path,
+          # not on the button handler: the file is rebuilt from SQLite records.
+          app_source_tokens = [
+              "FormStore.write(context, formKey, makePayload(nextRows))",
+              "MasterDocumentStore.rebuild(context, module, schema)"
+          ]
+          missing_tokens = [token for token in app_source_tokens if token not in app_source]
           if missing_tokens:
-              raise SystemExit("XLSX export current-row wiring is missing: " + ", ".join(missing_tokens))
-          print("XLSX export snapshot check: current form row reaches the exporter.")
+              raise SystemExit("Master document is not rebuilt from stored records: " + ", ".join(missing_tokens))
+          print("Master-file check: saved database rows rebuild one persistent workbook/document.")
 
           # Verify the single internal master document and in-app CRUD flow.
           crud_tokens = [

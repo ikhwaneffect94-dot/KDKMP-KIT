@@ -1,48 +1,51 @@
-# Panduan Pengguna KDKMP KIT
+# Panduan KDKMP KIT
 
-## A. Persiapan
-- Siapkan ZIP KDKMP KIT asli di ponsel.
-- Pasang aplikasi pembuka dokumen:
-  - XLSX: WPS Office atau Microsoft Excel.
-  - DOCX: WPS Office atau Microsoft Word.
-  - PPTX: WPS Office atau Microsoft PowerPoint.
-  - PDF: pembaca/editor PDF pilihan pengguna.
+## Gambaran aplikasi
+Aplikasi memiliki tiga menu:
+1. **Input** — memilih kelompok dan mengisi dokumen melalui form sederhana.
+2. **Pustaka** — membaca buku saku, SOP, pedoman, peraturan dan materi onboarding langsung di aplikasi.
+3. **Pengaturan** — melihat status paket dokumen dan informasi penyimpanan.
 
-## B. Impor paket
-1. Jalankan KDKMP KIT.
-2. Tekan **Impor ZIP**.
-3. Cari dan pilih file ZIP yang berisi folder modul KDKMP.
-4. Tunggu sampai daftar dokumen tampil.
-5. Kelompok dokumen akan mengikuti folder pada paket ZIP. Nama file sumber tidak diganti.
+Pengguna aplikasi tidak perlu memilih ZIP. Semua template dan bahan bacaan tertanam di APK setelah maintainer menambahkan paket aset repository dan menjalankan build.
 
-Impor cukup dilakukan sekali. Bila ada pembaruan paket dari sumber, impor ulang ZIP yang baru.
+## Cara mengisi dokumen
+1. Buka menu **Input**.
+2. Pilih kelompok, misalnya Administrasi Karyawan & SDM.
+3. Pilih dokumen seperti Data Karyawan, Absensi Harian, Jadwal Shift, atau Rekap Absensi.
+4. Isi kolom pada form. Tampilan form bukan grid Excel atau halaman Word.
+5. Tekan **Simpan draft** untuk menyimpan input di perangkat, atau **Ekspor XLSX/DOCX/PDF** untuk menghasilkan dokumen berdasarkan template sumber.
+6. Pilih folder dan nama file keluaran pada dialog simpan Android.
 
-## C. Tentukan folder hasil
-1. Tekan **Folder hasil** pada halaman utama atau ikon folder di bagian atas.
-2. Pilih lokasi yang mudah ditemukan, misalnya `Documents/KDKMP KIT`.
-3. Berikan izin akses folder ketika Android memintanya.
+Draft form disimpan lokal di perangkat. Ekspor membuat file baru dan tidak mengubah template asli yang tertanam dalam aplikasi.
 
-Aplikasi akan membuat subfolder sesuai kelompok dokumen.
+## Jenis form
+- Workbook Excel: aplikasi menampilkan kolom yang dipetakan dalam skema. Sel rumus/rekap yang tidak ditandai sebagai input tidak ditampilkan sebagai kolom isian. Sheet bisa dipilih dari tombol pemilih sheet.
+- Word: aplikasi menampilkan kolom data yang dipetakan dari tabel pada dokumen sumber.
+- PDF Reviu KDKMP Tahap II: pemetaan awal hanya mencakup 8 kolom identitas di halaman 1. Bagian checklist pembangunan, wawancara, dimensi, observasi, catatan dan tanda tangan pada halaman 2–11 belum dipetakan lengkap. Jangan gunakan ekspor tahap awal sebagai laporan reviu lengkap.
 
-## D. Isi dokumen
-1. Pilih kelompok modul.
-2. Temukan dokumen yang akan digunakan.
-3. Tekan **Isi / Buka**.
-4. Aplikasi membuat salinan file dengan nama dan ekstensi yang sama pada folder hasil.
-5. Pilih aplikasi pembuka.
-6. Isi dokumen dan simpan dari aplikasi pembuka tersebut.
+## Cara membaca materi
+1. Pilih menu **Pustaka**.
+2. Pilih kelompok materi.
+3. Buka buku, SOP, PDF atau materi pelatihan.
+4. Dokumen scan dan slide tertentu tampil sebagai halaman gambar di pembaca internal; materi berbasis teks tampil sebagai teks yang dapat digulir.
 
-Jika file hasil dengan nama yang sama sudah ada, aplikasi akan meminta konfirmasi sebelum menggantinya.
+## Format keluaran dan template
+- XLSX tetap diekspor sebagai XLSX.
+- DOCX tetap diekspor sebagai DOCX.
+- PDF tetap diekspor sebagai PDF.
+- Aplikasi menyalin template sumber lebih dulu dan hanya mengisi bagian yang dipetakan. Template bawaan tidak ditimpa.
+- Pastikan data sudah benar sebelum ekspor. Untuk workbook dengan jumlah baris terbatas, aplikasi menerapkan batas sesuai skema template.
 
-## E. Menjaga template asli
-- File sumber di dalam aplikasi hanya dibaca untuk membuat salinan.
-- Perubahan dilakukan pada salinan di folder hasil.
-- Aplikasi eksternal dapat memiliki cara penyimpanan berbeda. Pastikan dokumen sudah tersimpan sebelum menutup aplikasi Office.
+## Instalasi APK untuk pengguna
+1. Unduh APK hasil workflow GitHub Actions.
+2. Izinkan pemasangan aplikasi dari sumber yang digunakan.
+3. Pasang KDKMP KIT.
+4. Jalankan aplikasi. Paket modul disiapkan otomatis saat aplikasi pertama kali dibuka.
+5. Tidak perlu mengimpor ZIP dan tidak perlu memasang WPS/Office untuk memakai form dan pustaka internal.
 
-## F. Jika dokumen tidak bisa dibuka
-- Pastikan aplikasi Office/PDF sudah dipasang.
-- Untuk file Office, pilih aplikasi yang mendukung format `.xlsx`, `.docx`, atau `.pptx`.
-- Pastikan izin folder hasil masih aktif. Jika tidak, pilih ulang folder keluaran.
+## Catatan maintainer repository
+Sebelum APK lengkap dibangun, tambahkan dua file aset yang disiapkan ke `app/src/main/assets/`:
+- `source_templates.zip.gz` — 64 template yang dapat diisi.
+- `library_assets.zip` — teks pustaka dan halaman visual untuk dokumen scan/slide.
 
-## G. Privasi dan koneksi
-Aplikasi berjalan secara lokal. Impor, pencarian, penyalinan, dan pengelompokan dokumen dilakukan di perangkat. Aplikasi tidak mengirim isi dokumen ke server.
+Kedua file ini satu kali diunggah ke repository. Pengguna akhir tidak perlu melakukan langkah tersebut. Commit ke branch `main` akan menjalankan workflow build APK.

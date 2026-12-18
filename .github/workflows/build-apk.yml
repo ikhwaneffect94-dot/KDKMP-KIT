@@ -36,6 +36,12 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Unpack prepared KDKMP assets
+        run: |
+          if [ -f KDKMP-KIT-assets-upload.zip ]; then
+            unzip -o KDKMP-KIT-assets-upload.zip -d .
+          fi
+
       - name: Verify bundled KDKMP data assets
         run: |
           test -s app/src/main/assets/source_templates.zip.gz || {

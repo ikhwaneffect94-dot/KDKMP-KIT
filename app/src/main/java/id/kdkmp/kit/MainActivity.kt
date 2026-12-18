@@ -1259,7 +1259,9 @@ private object TemplateExporter {
                 val field = fEl.asJsonObject
                 val column = field.get("column")?.asString?.trim().orEmpty()
                 if (column.isBlank()) return@fieldLoop
-                val value = record[column] ?: return@fieldLoop
+                // Empty form fields must clear sample text in the template row.
+                // Formula cells remain protected inside writeCell().
+                val value = record[column].orEmpty()
                 writeCell(doc, column + rowNo, value, field.get("type")?.asString ?: "text")
             }
         }
@@ -1283,6 +1285,9 @@ private object TemplateExporter {
             }
         }
 
+        // A blank value in a cell that does not yet exist needs no new XML node.
+        if (cell == null && value.isBlank()) return
+
         if (cell == null) {
             val sheetData = doc.getElementsByTagNameNS(ns, "sheetData").item(0) as? Element
                 ?: throw IOException("Bagian data sheet tidak ditemukan.")
@@ -1304,8 +1309,13 @@ private object TemplateExporter {
             if (nextCell == null) row.appendChild(cell) else row.insertBefore(cell, nextCell)
         }
 
+        // Keep calculated cells such as age/tenure intact.
         if (cell.getElementsByTagNameNS(ns, "f").length > 0) return
         while (cell.hasChildNodes()) cell.removeChild(cell.firstChild)
+        if (value.isBlank()) {
+            cell.removeAttribute("t")
+            return
+        }
 
         when (type) {
             "number" -> {

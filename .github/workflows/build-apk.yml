@@ -36,6 +36,17 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Verify bundled KDKMP data assets
+        run: |
+          test -s app/src/main/assets/source_templates.zip.gz || {
+            echo "::error::Missing app/src/main/assets/source_templates.zip.gz. Add the prepared 64-template asset to the repository."
+            exit 1
+          }
+          test -s app/src/main/assets/library_assets.zip || {
+            echo "::error::Missing app/src/main/assets/library_assets.zip. Add the prepared offline library asset to the repository."
+            exit 1
+          }
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 

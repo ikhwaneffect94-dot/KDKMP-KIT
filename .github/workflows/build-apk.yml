@@ -38,9 +38,20 @@ jobs:
 
       - name: Unpack prepared KDKMP assets
         run: |
-          if [ -f KDKMP-KIT-assets-upload.zip ]; then
-            unzip -o KDKMP-KIT-assets-upload.zip -d .
+          archive=""
+          for candidate in KDKMP-KIT-assets-upload*.zip; do
+            if [ -f "$candidate" ]; then
+              archive="$candidate"
+              break
+            fi
+          done
+          if [ -z "$archive" ]; then
+            echo "::error::KDKMP-KIT-assets-upload ZIP was not found in the repository root."
+            ls -la
+            exit 1
           fi
+          echo "Extracting prepared assets from: $archive"
+          unzip -o "$archive" -d .
 
       - name: Verify bundled KDKMP data assets
         run: |

@@ -152,6 +152,31 @@ jobs:
               raise SystemExit("Master-data CRUD flow is incomplete: " + ", ".join(missing_crud))
           print("Master-data check: add/edit/delete and single-file rebuild wired.")
 
+          # Regression guards for Android-compatible XML parsing and typed forms.
+          parser_tokens = [
+              'Regex("(?is)<!DOCTYPE")',
+              'runCatching { factory.setFeature(name, enabled) }',
+              'external-general-entities',
+              'external-parameter-entities'
+          ]
+          for token in parser_tokens:
+              if token not in app_source:
+                  raise SystemExit("Android XML parser compatibility guard missing: " + token)
+          if 'factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)' in app_source:
+              raise SystemExit("Unsupported Xerces feature is still set unguarded.")
+          typed_form_tokens = [
+              "smartInputField",
+              'listOf("Laki-laki", "Perempuan")',
+              'listOf("PNS", "PPPK", "Pegawai Tetap"',
+              "DatePickerDialog(",
+              "maxLength = maxLength",
+              "KeyboardType.Number"
+          ]
+          missing_typed = [token for token in typed_form_tokens if token not in app_source]
+          if missing_typed:
+              raise SystemExit("Typed/mobile-friendly form controls missing: " + ", ".join(missing_typed))
+          print("Form UX check: dropdowns, date/time picker, numeric keyboard and length limits wired.")
+
           with zipfile.ZipFile(assets / "library_assets.zip") as library:
               library_names = [n.replace(chr(92), "/").lstrip("/") for n in library.namelist()]
               if "library_content.json" not in library_names:
@@ -163,9 +188,18 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: kdkmp-kit-debug-signing-v1
+          save-always: true
 
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
+
+      - name: Verify stable APK signing identity
+        run: |
+          test -s ~/.android/debug.keystore || {
+            echo "::error::Stable Android debug signing key was not created or restored."
+            exit 1
+          }
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:"
 
       - name: Verify bundled APK assets
         run: |

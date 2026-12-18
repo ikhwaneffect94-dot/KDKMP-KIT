@@ -104,6 +104,20 @@ jobs:
                   print(" -", path)
               raise SystemExit(1)
           print("Semua template input dapat dipetakan ke arsip.")
+
+          # Regression guard: Data Karyawan must write its first record row
+          # below the table header, never into the title/metadata area.
+          data_karyawan = next(m for m in input_modules if m.get("name") == "01_Data_Karyawan.xlsx")
+          first_sheet = data_karyawan["schema"]["sheets"][0]
+          header_row = int(first_sheet["headerRow"])
+          start_row = int(first_sheet["startRow"])
+          id_field = next(f for f in first_sheet["fields"] if f.get("label") == "ID Karyawan")
+          if start_row <= header_row or id_field.get("column") != "B":
+              raise SystemExit(
+                  f"Mapping Data Karyawan salah: header={header_row}, start={start_row}, ID={id_field.get('column')}"
+              )
+          print(f"Data Karyawan: ID -> B{start_row} (header di baris {header_row}).")
+
           with zipfile.ZipFile(assets / "library_assets.zip") as library:
               library_names = [n.replace(chr(92), "/").lstrip("/") for n in library.namelist()]
               if "library_content.json" not in library_names:

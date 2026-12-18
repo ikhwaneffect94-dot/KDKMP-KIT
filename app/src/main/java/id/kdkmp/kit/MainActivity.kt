@@ -167,20 +167,30 @@ class MainActivity : ComponentActivity() {
 }
 
 private object TemplateBootstrap {
+    private val supportedExtensions = setOf("xlsx", "docx", "pdf")
+
+    private fun countTemplates(root: File): Int =
+        if (!root.exists()) 0 else root.walkTopDown().count {
+            it.isFile && it.extension.lowercase(Locale.ROOT) in supportedExtensions
+        }
+
     fun install(context: Context): Boolean {
         val destination = File(context.filesDir, "kdkmp_templates")
-        if (File(destination, ".installed").exists()) return true
+        val existingCount = countTemplates(destination)
+        if (File(destination, ".installed").exists() && existingCount >= 40) return true
+
         val assetPresent = context.assets.list("")?.contains("source_templates.zip.gz") == true
-        if (!assetPresent) return destination.exists()
+        if (!assetPresent) return existingCount >= 40
+
         val staging = File(context.filesDir, "kdkmp_templates_staging")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
             context.assets.open("source_templates.zip.gz").use { compressed ->
-            ZipInputStream(GZIPInputStream(compressed)).use { zip ->
+                ZipInputStream(GZIPInputStream(compressed)).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
-                        val clean = entry.name.replace('\\', '/').trimStart('/')
+                        val clean = entry.name.replace('\\\\', '/').trimStart('/')
                         if (clean.isNotBlank() && !clean.split('/').contains("..")) {
                             val target = File(staging, clean)
                             val root = staging.canonicalFile
@@ -197,26 +207,60 @@ private object TemplateBootstrap {
                     }
                 }
             }
+            val extractedCount = countTemplates(staging)
+            if (extractedCount < 40) {
+                throw IOException("Paket template hanya berisi $extractedCount dokumen; minimal 40 file dibutuhkan.")
+            }
             File(staging, ".installed").writeText("1")
             destination.deleteRecursively()
             if (!staging.renameTo(destination)) throw IOException("Paket template tidak dapat dipasang.")
             return true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             staging.deleteRecursively()
             return false
         }
     }
 
     fun source(context: Context, relativePath: String): File {
-        val normalized = relativePath.replace('\\', '/').trimStart('/')
+        val normalized = relativePath.replace('\\\\', '/').trimStart('/')
         val root = File(context.filesDir, "kdkmp_templates").canonicalFile
-        val file = File(root, normalized).canonicalFile
-        if (!file.path.startsWith(root.path + File.separator)) throw IOException("Lokasi template tidak valid.")
-        if (!file.exists()) throw IOException("Template asli belum tertanam di APK: " + relativePath)
-        return file
+        val direct = File(root, normalized).canonicalFile
+        if (!direct.path.startsWith(root.path + File.separator)) {
+            throw IOException("Lokasi template tidak valid.")
+        }
+        if (direct.isFile) return direct
+
+        // Some prepared archives contain an extra top-level folder. Resolve only
+        // an unambiguous suffix match so duplicate filenames are never mixed up.
+        val suffixMatches = if (root.exists()) root.walkTopDown().filter { file ->
+            if (!file.isFile) false else {
+                val rel = file.relativeTo(root).invariantSeparatorsPath
+                rel == normalized || rel.endsWith("/$normalized")
+            }
+        }.toList() else emptyList()
+
+        if (suffixMatches.size == 1) return suffixMatches.single()
+        if (suffixMatches.size > 1) {
+            throw IOException("Template ditemukan lebih dari satu kali untuk path: $relativePath")
+        }
+
+        val baseName = normalized.substringAfterLast('/')
+        val nameMatches = if (root.exists()) root.walkTopDown()
+            .filter { it.isFile && it.name.equals(baseName, ignoreCase = true) }
+            .toList() else emptyList()
+        if (nameMatches.size == 1) return nameMatches.single()
+
+        val found = countTemplates(root)
+        throw IOException(
+            "Template asli tidak ditemukan: $relativePath. " +
+                "Paket template terpasang berisi $found dokumen. Periksa kembali paket aset APK."
+        )
     }
 
-    fun available(context: Context): Boolean = File(context.filesDir, "kdkmp_templates/.installed").exists()
+    fun available(context: Context): Boolean {
+        val root = File(context.filesDir, "kdkmp_templates")
+        return File(root, ".installed").exists() && countTemplates(root) >= 40
+    }
 }
 
 
@@ -909,6 +953,36 @@ private fun SimpleField(field: InputField, value: String, onChange: (String) -> 
     }
 }
 
+private fun normalizeReaderText(source: String): String {
+    return source
+        .replace("\\r\\n", "\\n")
+        .replace('\\r', '\\n')
+        .lines()
+        .map { rawLine ->
+            val line = rawLine
+                .replace('\\u00A0', ' ')
+                .replace(Regex("[ \\t]+"), " ")
+                .trim()
+            if (line.isBlank()) {
+                ""
+            } else {
+                val tokens = line.split(' ').filter { it.isNotEmpty() }
+                val singleLetterTokens = tokens.count {
+                    it.length == 1 && it[0].isLetterOrDigit()
+                }
+                // Repair PDF/OCR text that inserted spaces between nearly every glyph.
+                if (tokens.size >= 5 && singleLetterTokens >= tokens.size * 0.65) {
+                    tokens.joinToString("")
+                } else {
+                    line
+                }
+            }
+        }
+        .joinToString("\\n")
+        .replace(Regex("\\n{3,}"), "\\n\\n")
+        .trim()
+}
+
 @Composable
 private fun ReaderScreen(module: KitModule, reader: ReaderContent?, modifier: Modifier) {
     val context = LocalContext.current
@@ -948,8 +1022,26 @@ private fun ReaderScreen(module: KitModule, reader: ReaderContent?, modifier: Mo
                         }
                     }
                     reader.content.isNullOrBlank() -> Text("Isi materi belum tersedia dalam indeks bacaan aplikasi.", fontSize = 12.sp, color = Muted)
-                    else -> LazyColumn {
-                        item { Text(reader.content!!, fontSize = 12.sp, color = Ink, lineHeight = 19.sp) }
+                    else -> {
+                        val readableText = remember(reader.content) {
+                            normalizeReaderText(reader.content.orEmpty())
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 18.dp)
+                        ) {
+                            item {
+                                Text(
+                                    readableText,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    fontSize = 13.sp,
+                                    color = Ink,
+                                    lineHeight = 18.sp,
+                                    letterSpacing = 0.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Start
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -1,74 +1,38 @@
 # KDKMP KIT — Android
 
-Aplikasi Android offline untuk mengelompokkan dan membuka dokumen/modul KDKMP dari paket ZIP sumber. Antarmuka dibuat minimalis dan responsif.
+KDKMP KIT is an offline Android workspace for KDKMP templates. It separates documents that users must fill in from manuals and learning materials.
 
-## Fitur
-- Impor ZIP paket KDKMP satu kali ke penyimpanan aplikasi.
-- Kelompok dokumen dibuat otomatis mengikuti nama folder pada ZIP.
-- Pencarian nama file dan kelompok modul.
-- Buka dokumen melalui aplikasi yang sesuai di Android (WPS Office, Microsoft Office, pembaca PDF, dan sebagainya).
-- Sebelum dibuka, aplikasi membuat salinan kerja ke folder keluaran pilihan pengguna.
-- Nama file, ekstensi, dan isi template sumber tidak diubah oleh aplikasi.
-- Template sumber di penyimpanan privat aplikasi tidak ditimpa ketika salinan kerja diedit.
-- Tidak memerlukan akun, backend, atau koneksi internet setelah aplikasi terpasang dan ZIP diimpor.
+## Main areas
+- **Input & Pengelolaan (64 documents):** simple app forms for Excel/Word/PDF templates. Users do not edit a spreadsheet grid or Word page directly.
+- **Pustaka KDKMP (16 documents):** manuals, SOP, books, PDFs and training materials rendered inside the app. Scan-based PDF/slide materials use bundled page images.
 
-## Isi paket sumber yang dipetakan
-ZIP yang dipakai sebagai dasar pengembangan berisi 80 file dalam 11 folder:
+## Template integrity
+The app writes the entered data into a copy of the original source template:
+- XLSX: updates mapped input cells and leaves other workbook parts, sheet styles, formulas and formatting in place.
+- DOCX: updates mapped table cells in the DOCX package.
+- PDF: writes input values over the source page using PDFBox.
 
-| Kelompok | Jumlah |
-|---|---:|
-| Pengelolaan Stok dan Barang | 12 |
-| Buku Administrasi KDKMP | 14 |
-| Pelaporan dan Evaluasi | 10 |
-| Administrasi Karyawan dan SDM | 12 |
-| Operasional Manajer KDKMP | 10 |
-| Verval Sapras KDKMP | 3 |
-| Keuangan KDKMP | 1 |
-| Dokumen Pendukung | 11 |
-| Materi Onboarding | 5 |
-| Struktur KDKMP | 1 |
-| Buku Saku KDKMP | 1 |
-| **Total** | **80** |
+The original template in app-private storage is not modified. Export creates a separate file with its original extension and suggested filename. **The Reviu KDKMP Tahap II PDF currently has only the identity-page fields mapped; its checklist, interview, measurement and observation pages (2–11) still need full field/coordinate mapping, so do not treat that PDF export as a complete review form yet.**
 
-Format sumber: 40 XLSX, 25 DOCX, 11 PDF, dan 4 PPTX.
+## Module classification
+The catalogue contains 80 original files: 64 input/work documents and 16 library documents. The groups and module titles follow the source ZIP folders.
 
-## Cara menggunakan APK
-1. Pasang APK di perangkat Android.
-2. Salin ZIP paket KDKMP sumber ke perangkat Android (misalnya folder Downloads).
-3. Buka **KDKMP KIT** → **Impor ZIP** → pilih ZIP sumber.
-4. Pilih **Folder hasil** dan tentukan lokasi penyimpanan, misalnya `Documents/KDKMP KIT`.
-5. Buka salah satu kelompok dokumen.
-6. Tekan **Isi / Buka** pada file yang dibutuhkan.
-7. Pilih aplikasi pembuka. Isi dokumen lalu simpan dari aplikasi tersebut.
-8. Hasil kerja berada di folder yang dipilih, di dalam subfolder kelompok modul.
+## One-time repository asset setup (maintainer)
+The GitHub connector used to maintain this repository can commit source-code text but cannot upload local binary archive files. Before distributing a complete APK, add these two prepared assets to `app/src/main/assets/` in the repository (one-time maintainer action):
 
-## Catatan penting tentang template
-Aplikasi tidak mengubah struktur, layout, rumus, tabel, atau gaya dari template sumber. Ketika tombol **Isi / Buka** dipilih, aplikasi menyalin file sumber secara utuh ke folder hasil dan membuka salinan tersebut. Penyuntingan dilakukan oleh aplikasi Office/PDF yang dipasang di ponsel. Dengan demikian, kemampuan mengedit dan menyimpan dokumen bergantung pada aplikasi pihak ketiga yang digunakan. File sumber di dalam KDKMP KIT tetap utuh.
+1. `source_templates.zip.gz` — contains the 64 original input templates in their original folder paths.
+2. `library_assets.zip` — contains the extracted library text plus the bundled rendered pages for scanned PDFs and the onboarding slide deck.
 
-Paket ZIP asli tidak dibundel ke source repository/APK karena berukuran besar. Pengguna mengimpor ZIP yang sama pada penggunaan pertama. Daftar katalog sumber ada di `app/src/main/assets/catalog.json`.
+After both files are committed, GitHub Actions automatically builds the APK. End users do not select or import any ZIP file: the APK unpacks these embedded assets on first launch.
 
-## Build dari GitHub
-Workflow GitHub Actions berjalan otomatis pada push ke `main`, dan dapat dijalankan manual melalui tab **Actions** → **Build Android APK** → **Run workflow**.
+## Build
+Workflow: **Actions → Build Android APK**. A successful run publishes `KDKMP-KIT-Android-APK` under Artifacts. This is a debug APK intended for internal testing, not a Play Store release.
 
-Hasil APK tersedia pada bagian **Artifacts** di workflow run dengan nama `KDKMP-KIT-Android-APK`. File build adalah APK debug untuk uji/pasang langsung, bukan APK rilis yang ditandatangani untuk Play Store.
+## Local development
+Requirements: JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 35.0.0.
 
-## Build lokal
-Persyaratan: JDK 17, Gradle 8.9, Android SDK Platform 35, dan Android Build Tools 35.0.0.
 ```bash
 gradle --no-daemon assembleDebug
 ```
-APK berada di `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Struktur proyek
-```text
-KDKMP-KIT/
-├── .github/workflows/build-apk.yml
-├── app/src/main/assets/catalog.json
-├── app/src/main/java/id/kdkmp/kit/MainActivity.kt
-├── app/src/main/res/values/themes.xml
-├── app/src/main/AndroidManifest.xml
-├── app/build.gradle.kts
-├── build.gradle.kts
-├── gradle.properties
-└── settings.gradle.kts
-```
+APK path: `app/build/outputs/apk/debug/app-debug.apk`.

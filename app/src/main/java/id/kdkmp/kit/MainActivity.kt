@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -756,6 +757,8 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
     var saving by remember(formKey) { mutableStateOf(false) }
     var masterRevision by remember(module.id) { mutableIntStateOf(0) }
     val masterFile = remember(module.id) { MasterDocumentStore.file(context, module) }
+    val masterReady = masterRevision >= 0 && masterFile.isFile
+    val formListState = remember(formKey) { androidx.compose.foundation.lazy.LazyListState() }
 
     LaunchedEffect(formKey) {
         loaded = false
@@ -950,6 +953,7 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
             EmptyMessage("Form belum tersedia", "Dokumen ini memerlukan pemetaan kolom khusus sebelum dapat diisi melalui aplikasi.")
         } else {
             LazyColumn(
+                state = formListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 contentPadding = PaddingValues(bottom = 14.dp)
@@ -1009,6 +1013,7 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                                             values.clear()
                                             values.putAll(record)
                                             editingRecordIndex = index
+                                            scope.launch { formListState.animateScrollToItem(0) }
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp),
@@ -1072,12 +1077,12 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                 }
                 OutlinedButton(
                     onClick = {
-                        if (!masterFile.isFile) onMessage("Belum ada file utama. Simpan data terlebih dahulu.")
+                        if (!masterReady) onMessage("Belum ada file utama. Simpan data terlebih dahulu.")
                         else createDocument.launch(suggestedName(module))
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
-                    enabled = !saving && masterFile.isFile
+                    enabled = !saving && masterReady
                 ) {
                     Text("Ekspor salinan", fontSize = 11.sp)
                 }

@@ -18,12 +18,11 @@ The original template in app-private storage is not modified. Export creates a s
 The catalogue contains 80 original files: 64 input/work documents and 16 library documents. The groups and module titles follow the source ZIP folders.
 
 ## One-time repository asset setup (maintainer)
-The GitHub connector used to maintain this repository can commit source-code text but cannot upload local binary archive files. Before distributing a complete APK, add these two prepared assets to `app/src/main/assets/` in the repository (one-time maintainer action):
+The GitHub connector used to maintain this repository can commit source-code text but cannot upload local binary archive files. Before distributing a complete APK, upload the prepared `KDKMP-KIT-assets-upload.zip` once to the repository root. The GitHub Actions workflow unpacks it into `app/src/main/assets/`. It contains:
+- `source_templates.zip.gz` — the 64 original input templates in their original folder paths.
+- `library_assets.zip` — extracted text for all 16 library items plus 304 bundled visual pages for scan-based PDFs and onboarding slides.
 
-1. `source_templates.zip.gz` — contains the 64 original input templates in their original folder paths.
-2. `library_assets.zip` — contains the extracted library text plus the bundled rendered pages for scanned PDFs and the onboarding slide deck.
-
-After both files are committed, GitHub Actions automatically builds the APK. End users do not select or import any ZIP file: the APK unpacks these embedded assets on first launch.
+After the upload is committed, GitHub Actions validates both assets and automatically builds the APK. End users do not select or import any ZIP file: the APK unpacks its embedded assets on first launch.
 
 ## Build
 Workflow: **Actions → Build Android APK**. A successful run publishes `KDKMP-KIT-Android-APK` under Artifacts. This is a debug APK intended for internal testing, not a Play Store release.

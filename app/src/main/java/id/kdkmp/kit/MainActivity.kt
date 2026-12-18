@@ -173,7 +173,7 @@ private object TemplateBootstrap {
         try {
             val encoded = buildString { parts.forEach { part -> context.assets.open("templates/" + part).bufferedReader().use { append(it.readText()) } } }
             val archiveBytes = Base64.decode(encoded, Base64.DEFAULT)
-            ZipInputStream(ByteArrayInputStream(archiveBytes)).use { zip ->
+            ZipInputStream(GZIPInputStream(ByteArrayInputStream(archiveBytes))).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         val clean = entry.name.replace('\\', '/').trimStart('/')
@@ -278,7 +278,7 @@ private object CatalogRepository {
     }
 
     fun readers(context: Context): Map<String, ReaderContent> {
-        val raw = compressedAsset(context, "library_content.json.gz.b64")
+        val raw = try { compressedAsset(context, "library_content.json.gz.b64") } catch (_: Exception) { return emptyMap() }
         val array = JsonParser.parseString(raw).asJsonArray
         return array.associate { el ->
             val o = el.asJsonObject
@@ -1109,9 +1109,14 @@ private object TemplateExporter {
             if (pdf.numberOfPages > 0) {
                 val page = pdf.getPage(0)
                 val coords = mapOf(
-                    "namaKoperasi" to 306f, "desa" to 284f, "kecamatan" to 262f,
-                    "kabupaten" to 240f, "tanggalKunjungan" to 218f, "alamatGerai" to 197f,
-                    "kontakNarasumber" to 167f, "petugasTni" to 116f
+                    "namaKoperasi" to 462f,
+                    "desa" to 445f,
+                    "kecamatan" to 426f,
+                    "kabupaten" to 408f,
+                    "tanggalKunjungan" to 391f,
+                    "alamatGerai" to 374f,
+                    "kontakNarasumber" to 353f,
+                    "petugasTni" to 330f
                 )
                 PDPageContentStream(pdf, page, AppendMode.APPEND, true, true).use { stream ->
                     stream.setFont(PDType1Font.HELVETICA, 8f)
@@ -1119,7 +1124,7 @@ private object TemplateExporter {
                         val value = values[key]?.trim().orEmpty()
                         if (value.isNotBlank()) {
                             stream.beginText()
-                            stream.newLineAtOffset(272f, y)
+                            stream.newLineAtOffset(264f, y)
                             stream.showText(value.replace("–", "-").replace("’", "'").replace("“", "\"").replace("”", "\"").take(55))
                             stream.endText()
                         }

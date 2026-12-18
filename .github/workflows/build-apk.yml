@@ -143,7 +143,9 @@ jobs:
               "this[editingRecordIndex] = current",
               "deleteRecord(index)",
               "Text(\"Edit data\"",
-              "Text(\"Ekspor salinan\""
+              "Text(\"Ekspor salinan\"",
+              "ActivityResultContracts.OpenDocumentTree()",
+              "MasterDocumentStore.syncToFolder(context, module, rebuilt)"
           ]
           missing_crud = [token for token in crud_tokens if token not in app_source]
           if missing_crud:

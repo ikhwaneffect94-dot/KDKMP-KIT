@@ -64,6 +64,12 @@ jobs:
             exit 1
           }
 
+      - name: Restore stable app signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kdkmp-kit-debug-signing-v1
+
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 

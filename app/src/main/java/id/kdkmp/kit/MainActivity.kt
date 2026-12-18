@@ -766,6 +766,7 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                             arr.add(obj)
                         }
                         FormStore.write(context, formKey, arr.toString())
+                        if (isXlsx) values.clear()
                         onMessage("Draft tersimpan di perangkat.")
                     },
                     modifier = Modifier.weight(1f),
@@ -783,6 +784,11 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                                 if (values.values.any { it.isNotBlank() }) all.add(values.filterValues { it.isNotBlank() }.toMap())
                                 if (all.isEmpty()) {
                                     onMessage("Tambahkan data terlebih dahulu.")
+                                    return@Button
+                                }
+                                val maxRecords = selectedSheet?.get("maxRecords")?.asInt ?: Int.MAX_VALUE
+                                if (all.size > maxRecords) {
+                                    onMessage("Maksimal " + maxRecords + " baris pada template ini.")
                                     return@Button
                                 }
                                 all.forEach { map ->
@@ -939,7 +945,12 @@ private fun buildFields(schema: JsonObject, selectedSheet: JsonObject?, isXlsx: 
         val fields = selectedSheet?.getAsJsonArray("fields") ?: JsonArray()
         return fields.map { el ->
             val o = el.asJsonObject
-            InputField(o.get("column").asString, o.get("label").asString, o.get("type")?.asString ?: "text")
+            InputField(
+                o.get("column").asString,
+                o.get("label").asString,
+                o.get("type")?.asString ?: "text",
+                o.getAsJsonArray("options")?.map { it.asString } ?: emptyList()
+            )
         }
     }
     val result = mutableListOf<InputField>()

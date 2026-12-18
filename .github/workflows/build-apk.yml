@@ -121,7 +121,17 @@ jobs:
 
       - name: Verify bundled APK assets
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'assets/(source_templates.zip.gz|library_assets.zip|catalog.json.gz.b64)'
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'assets/(source_templates.zip(\\.gz)?|library_assets.zip|catalog.json.gz.b64)'
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -Eq '^assets/source_templates\\.zip(\\.gz)?
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KDKMP-KIT-Android-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

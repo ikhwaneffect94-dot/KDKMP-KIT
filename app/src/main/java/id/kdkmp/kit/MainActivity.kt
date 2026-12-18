@@ -1135,6 +1135,29 @@ private fun buildFields(schema: JsonObject, selectedSheet: JsonObject?, isXlsx: 
     return result.distinctBy { it.key }
 }
 
+private fun directChildElements(parent: Element, namespace: String, localName: String): List<Element> {
+    val result = mutableListOf<Element>()
+    val children = parent.childNodes
+    for (index in 0 until children.length) {
+        val child = children.item(index)
+        if (child.nodeType == Node.ELEMENT_NODE &&
+            child.namespaceURI == namespace &&
+            (child.localName ?: child.nodeName.substringAfter(':')) == localName
+        ) {
+            result.add(child as Element)
+        }
+    }
+    return result
+}
+
+private fun spreadsheetColumnNumber(reference: String): Int {
+    val letters = Regex("^([A-Z]+)").find(reference)?.groupValues?.get(1)
+        ?: throw IOException("Kolom spreadsheet tidak valid: $reference")
+    return letters.fold(0) { value, character ->
+        value * 26 + (character - 'A' + 1)
+    }
+}
+
 private object TemplateExporter {
     fun export(context: Context, module: KitModule, schema: JsonObject, recordsBySheet: Map<String, List<Map<String, String>>>): ByteArray {
         val template = TemplateBootstrap.source(context, module.path)
@@ -1180,16 +1203,26 @@ private object TemplateExporter {
 
     private fun patchWorksheet(bytes: ByteArray, schema: JsonObject, records: List<Map<String, String>>): ByteArray {
         val doc = parseXml(bytes)
-        val startRow = schema.get("startRow").asInt
-        val headerRow = schema.get("headerRow").asInt
+        val headerRow = schema.get("headerRow")?.asInt ?: 0
+        val configuredStartRow = schema.get("startRow")?.asInt ?: (headerRow + 1)
+
+        // Excel rows are 1-based. Never let bad catalog metadata target the
+        // document title, notes, or the header row itself.
+        val firstDataRow = maxOf(configuredStartRow, headerRow + 1)
+        if (firstDataRow <= 0) throw IOException("Baris awal data spreadsheet tidak valid.")
+
         val fields = schema.getAsJsonArray("fields") ?: JsonArray()
         records.forEachIndexed { index, record ->
-            val rowNo = startRow + index
-            fields.forEach { fEl ->
-                val f = fEl.asJsonObject
-                val column = f.get("column").asString
-                val value = record[column] ?: return@forEach
-                writeCell(doc, column + rowNo, value, f.get("type")?.asString ?: "text")
+            val rowNo = firstDataRow + index
+            if (rowNo <= headerRow) {
+                throw IOException("Pemetaan data mengarah ke atas tabel pada baris $rowNo.")
+            }
+            fields.forEach fieldLoop@{ fEl ->
+                val field = fEl.asJsonObject
+                val column = field.get("column")?.asString?.trim().orEmpty()
+                if (column.isBlank()) return@fieldLoop
+                val value = record[column] ?: return@fieldLoop
+                writeCell(doc, column + rowNo, value, field.get("type")?.asString ?: "text")
             }
         }
         return serializeXml(doc)
@@ -1197,58 +1230,75 @@ private object TemplateExporter {
 
     private fun writeCell(doc: Document, ref: String, value: String, type: String) {
         val ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val match = Regex("^([A-Z]+)([0-9]+)$").find(ref)
+            ?: throw IOException("Alamat sel spreadsheet tidak valid: $ref")
+        val targetColumn = spreadsheetColumnNumber(ref)
+        val targetRowNumber = match.groupValues[2].toInt()
+
         val cells = doc.getElementsByTagNameNS(ns, "c")
         var cell: Element? = null
         for (i in 0 until cells.length) {
-            val el = cells.item(i) as Element
-            if (el.getAttribute("r") == ref) { cell = el; break }
+            val candidate = cells.item(i) as Element
+            if (candidate.getAttribute("r") == ref) {
+                cell = candidate
+                break
+            }
         }
+
         if (cell == null) {
-            val match = Regex("^([A-Z]+)([0-9]+)$").find(ref) ?: return
-            val rowNo = match.groupValues[2]
-            val rows = doc.getElementsByTagNameNS(ns, "row")
-            var row: Element? = null
-            for (i in 0 until rows.length) {
-                val candidate = rows.item(i) as Element
-                if (candidate.getAttribute("r") == rowNo) { row = candidate; break }
-            }
-            if (row == null) {
-                val sheetData = doc.getElementsByTagNameNS(ns, "sheetData").item(0) as Element
-                row = doc.createElementNS(ns, "row")
-                row.setAttribute("r", rowNo)
-                sheetData.appendChild(row)
-            }
+            val sheetData = doc.getElementsByTagNameNS(ns, "sheetData").item(0) as? Element
+                ?: throw IOException("Bagian data sheet tidak ditemukan.")
+            val row = directChildElements(sheetData, ns, "row")
+                .firstOrNull { it.getAttribute("r").toIntOrNull() == targetRowNumber }
+                ?: doc.createElementNS(ns, "row").also { newRow ->
+                    newRow.setAttribute("r", targetRowNumber.toString())
+                    val nextRow = directChildElements(sheetData, ns, "row")
+                        .firstOrNull { (it.getAttribute("r").toIntOrNull() ?: Int.MAX_VALUE) > targetRowNumber }
+                    if (nextRow == null) sheetData.appendChild(newRow)
+                    else sheetData.insertBefore(newRow, nextRow)
+                }
+
             cell = doc.createElementNS(ns, "c")
             cell.setAttribute("r", ref)
-            row.appendChild(cell)
+            val nextCell = directChildElements(row, ns, "c").firstOrNull {
+                runCatching { spreadsheetColumnNumber(it.getAttribute("r")) > targetColumn }.getOrDefault(false)
+            }
+            if (nextCell == null) row.appendChild(cell) else row.insertBefore(cell, nextCell)
         }
+
         if (cell.getElementsByTagNameNS(ns, "f").length > 0) return
         while (cell.hasChildNodes()) cell.removeChild(cell.firstChild)
-        if (type == "number") {
-            cell.removeAttribute("t")
-            val v = doc.createElementNS(ns, "v")
-            v.textContent = value.trim().replace(",", ".")
-            cell.appendChild(v)
-        } else if (type == "date") {
-            val serial = excelDateSerial(value)
-            cell.removeAttribute("t")
-            val v = doc.createElementNS(ns, "v")
-            v.textContent = serial ?: value
-            cell.appendChild(v)
-        } else if (type == "time") {
-            val fraction = excelTimeFraction(value)
-            cell.removeAttribute("t")
-            val v = doc.createElementNS(ns, "v")
-            v.textContent = fraction ?: value
-            cell.appendChild(v)
-        } else {
-            cell.setAttribute("t", "inlineStr")
-            val inline = doc.createElementNS(ns, "is")
-            val t = doc.createElementNS(ns, "t")
-            t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
-            t.textContent = value
-            inline.appendChild(t)
-            cell.appendChild(inline)
+
+        when (type) {
+            "number" -> {
+                cell.removeAttribute("t")
+                val v = doc.createElementNS(ns, "v")
+                v.textContent = value.trim().replace(",", ".")
+                cell.appendChild(v)
+            }
+            "date" -> {
+                val serial = excelDateSerial(value)
+                cell.removeAttribute("t")
+                val v = doc.createElementNS(ns, "v")
+                v.textContent = serial ?: value
+                cell.appendChild(v)
+            }
+            "time" -> {
+                val fraction = excelTimeFraction(value)
+                cell.removeAttribute("t")
+                val v = doc.createElementNS(ns, "v")
+                v.textContent = fraction ?: value
+                cell.appendChild(v)
+            }
+            else -> {
+                cell.setAttribute("t", "inlineStr")
+                val inline = doc.createElementNS(ns, "is")
+                val t = doc.createElementNS(ns, "t")
+                t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
+                t.textContent = value
+                inline.appendChild(t)
+                cell.appendChild(inline)
+            }
         }
     }
 
@@ -1286,13 +1336,23 @@ private object TemplateExporter {
                     var data = input.readBytes()
                     if (entry.name == "word/document.xml" && targets.isNotEmpty()) {
                         val doc = parseXml(data)
-                        val tableNodes = doc.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tbl")
+                        val wordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                        val body = doc.getElementsByTagNameNS(wordNs, "body").item(0) as? Element
+                            ?: throw IOException("Bagian isi dokumen Word tidak ditemukan.")
+                        // Catalog table numbers are based on document-level tables.
+                        // Descendant searches can count nested tables and shift every
+                        // subsequent target, so only direct body/table/row/cell children
+                        // are used for the actual destination.
+                        val tableNodes = directChildElements(body, wordNs, "tbl")
                         targets.forEach { target ->
-                            val table = tableNodes.item(target.a) as? Element ?: return@forEach
-                            val rows = table.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tr")
-                            val row = rows.item(target.b) as? Element ?: return@forEach
-                            val cells = row.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tc")
-                            val cell = cells.item(target.c) as? Element ?: return@forEach
+                            val table = tableNodes.getOrNull(target.a)
+                                ?: throw IOException("Tabel Word ${target.a + 1} tidak ditemukan.")
+                            val rows = directChildElements(table, wordNs, "tr")
+                            val row = rows.getOrNull(target.b)
+                                ?: throw IOException("Baris ${target.b + 1} pada tabel ${target.a + 1} tidak ditemukan.")
+                            val cells = directChildElements(row, wordNs, "tc")
+                            val cell = cells.getOrNull(target.c)
+                                ?: throw IOException("Kolom ${target.c + 1} pada tabel ${target.a + 1} tidak ditemukan.")
                             replaceWordCellText(doc, cell, target.value)
                         }
                         data = serializeXml(doc)

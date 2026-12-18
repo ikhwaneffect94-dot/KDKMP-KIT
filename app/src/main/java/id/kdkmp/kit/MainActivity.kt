@@ -819,7 +819,9 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
             onMessage("Template asli belum tersedia. Data belum dapat disusun ke file utama.")
             return
         }
-        val current = values.toMap()
+        val current = if (isXlsx) values.toMap() else {
+            fields.associate { field -> field.key to values[field.key].orEmpty() }
+        }
         if (current.values.none { it.isNotBlank() }) {
             onMessage("Isi setidaknya satu kolom sebelum menyimpan.")
             return
@@ -1362,7 +1364,7 @@ private object TemplateExporter {
                     val updated = if (sheet != null) {
                         val sheetName = sheet.get("name").asString
                         val rows = recordsBySheet[sheetName].orEmpty()
-                        if (rows.isNotEmpty()) patchWorksheet(data, sheet, rows) else data
+                        patchWorksheet(data, sheet, rows)
                     } else data
                     val newEntry = ZipEntry(entry.name)
                     newEntry.time = entry.time
@@ -1389,8 +1391,13 @@ private object TemplateExporter {
         if (firstDataRow <= 0) throw IOException("Baris awal data spreadsheet tidak valid.")
 
         val fields = schema.getAsJsonArray("fields") ?: JsonArray()
-        records.forEachIndexed { index, record ->
-            val rowNo = firstDataRow + index
+        val configuredMax = schema.get("maxRecords")?.asInt ?: maxOf(records.size, 1)
+        val rowsToClear = maxOf(configuredMax, records.size).coerceAtMost(1000)
+
+        // Remove sample/demo text from the entire mapped data area first.
+        // Existing formulas, formatting and all rows outside the table remain intact.
+        for (offset in 0 until rowsToClear) {
+            val rowNo = firstDataRow + offset
             if (rowNo <= headerRow) {
                 throw IOException("Pemetaan data mengarah ke atas tabel pada baris $rowNo.")
             }
@@ -1398,8 +1405,17 @@ private object TemplateExporter {
                 val field = fEl.asJsonObject
                 val column = field.get("column")?.asString?.trim().orEmpty()
                 if (column.isBlank()) return@fieldLoop
-                // Empty form fields must clear sample text in the template row.
-                // Formula cells remain protected inside writeCell().
+                writeCell(doc, column + rowNo, "", field.get("type")?.asString ?: "text")
+            }
+        }
+
+        // Then write every saved record into consecutive table rows.
+        records.forEachIndexed { index, record ->
+            val rowNo = firstDataRow + index
+            fields.forEach fieldLoop@{ fEl ->
+                val field = fEl.asJsonObject
+                val column = field.get("column")?.asString?.trim().orEmpty()
+                if (column.isBlank()) return@fieldLoop
                 val value = record[column].orEmpty()
                 writeCell(doc, column + rowNo, value, field.get("type")?.asString ?: "text")
             }
@@ -1510,10 +1526,8 @@ private object TemplateExporter {
             mappings.add(Triple(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()))
         }
         val targets = values.entries.mapNotNull { (key, value) ->
-            if (value.isBlank()) null else {
-                val m = Regex("^t(\\d+)r(\\d+)c(\\d+)$").find(key) ?: return@mapNotNull null
-                Quad(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(), value)
-            }
+            val m = Regex("^t(\\d+)r(\\d+)c(\\d+)$").find(key) ?: return@mapNotNull null
+            Quad(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(), value)
         }
         val out = ByteArrayOutputStream()
         ZipInputStream(FileInputStream(template)).use { input ->
@@ -1669,7 +1683,9 @@ private object MasterDocumentStore {
                     name to decodeStoredRows(FormStore.read(context, module.id + "::" + name))
                 }
             } else {
-                "" to decodeStoredRows(FormStore.read(context, module.id)).take(1)
+                val stored = decodeStoredRows(FormStore.read(context, module.id)).take(1)
+                val blankMap = buildFields(schema, null, false).associate { it.key to "" }
+                "" to if (stored.isEmpty()) listOf(blankMap) else stored
             }
 
         val bytes = TemplateExporter.export(context, module, schema, recordsBySheet)

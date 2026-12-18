@@ -726,48 +726,59 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         if (isXlsx) schema.getAsJsonArray("sheets")?.toList()?.map { it.asJsonObject } ?: emptyList()
         else emptyList()
     }
-    var selectedSheetName by remember(module.id) { mutableStateOf(sheets.firstOrNull()?.get("name")?.asString ?: "") }
-    val selectedSheet = remember(sheets, selectedSheetName) { sheets.firstOrNull { it.get("name")?.asString == selectedSheetName } }
+    var selectedSheetName by remember(module.id) {
+        mutableStateOf(sheets.firstOrNull()?.get("name")?.asString ?: "")
+    }
+    val selectedSheet = remember(sheets, selectedSheetName) {
+        sheets.firstOrNull { it.get("name")?.asString == selectedSheetName }
+    }
     val formKey = module.id + if (isXlsx) "::" + selectedSheetName else ""
     val fields = remember(module.id, selectedSheetName) { buildFields(schema, selectedSheet, isXlsx) }
     val docxRowIndexes = remember(fields, isXlsx) {
-        if (isXlsx) emptyList() else fields.mapNotNull { Regex("^t\\d+r(\\d+)c\\d+$").find(it.key)?.groupValues?.get(1)?.toIntOrNull() }.distinct().sorted()
+        if (isXlsx) emptyList()
+        else fields.mapNotNull {
+            Regex("^t\\d+r(\\d+)c\\d+$").find(it.key)?.groupValues?.get(1)?.toIntOrNull()
+        }.distinct().sorted()
     }
     val availableDocxRows = docxRowIndexes.size
     var visibleDocxRows by remember(formKey) { mutableIntStateOf(1) }
     val visibleFields = remember(fields, isXlsx, visibleDocxRows) {
         if (isXlsx) fields else fields.filter { field ->
             val row = Regex("^t\\d+r(\\d+)c\\d+$").find(field.key)?.groupValues?.get(1)?.toIntOrNull()
-            row == null || (docxRowIndexes.indexOf(row) < visibleDocxRows)
+            row == null || docxRowIndexes.indexOf(row) < visibleDocxRows
         }
     }
+
     val values = remember(formKey) { mutableStateMapOf<String, String>() }
     val records = remember(formKey) { mutableStateListOf<Map<String, String>>() }
-    // Keep an immutable snapshot while the Android file picker is open.
-    // The export callback runs later and must include the row currently being edited.
-    var pendingExportRows by remember(formKey) {
-        mutableStateOf<List<Map<String, String>>>(emptyList())
-    }
+    var editingRecordIndex by remember(formKey) { mutableIntStateOf(-1) }
     var loaded by remember(formKey) { mutableStateOf(false) }
+    var saving by remember(formKey) { mutableStateOf(false) }
+    var masterRevision by remember(module.id) { mutableIntStateOf(0) }
+    val masterFile = remember(module.id) { MasterDocumentStore.file(context, module) }
+
     LaunchedEffect(formKey) {
+        loaded = false
         values.clear()
         records.clear()
-        pendingExportRows = emptyList()
-        val raw = FormStore.read(context, formKey)
-        if (!raw.isNullOrBlank()) {
-            try {
-                val arr = JsonParser.parseString(raw).asJsonArray
-                arr.forEach { item ->
-                    val map = mutableMapOf<String, String>()
-                    item.asJsonObject.entrySet().forEach { (k, v) ->
-                        map[k] = if (v.isJsonNull) "" else v.asString
-                    }
-                    records.add(map)
-                }
-            } catch (_: Exception) { }
-        }
-        if (!isXlsx && records.isNotEmpty()) values.putAll(records.first())
+        editingRecordIndex = -1
+        val stored = withContextIO { decodeStoredRows(FormStore.read(context, formKey)) }
+        records.addAll(stored)
+        if (!isXlsx && stored.isNotEmpty()) values.putAll(stored.first())
         loaded = true
+    }
+
+    // Rebuild the one internal master file from SQLite when this document opens.
+    LaunchedEffect(module.id) {
+        try {
+            val exists = withContextIO { MasterDocumentStore.hasSavedData(context, module, schema) }
+            if (exists) {
+                withContextIO { MasterDocumentStore.rebuild(context, module, schema) }
+                masterRevision += 1
+            }
+        } catch (e: Exception) {
+            onMessage("Data tersimpan, tetapi file utama belum dapat diperbarui: " + (e.localizedMessage ?: "kesalahan file"))
+        }
     }
 
     val createDocument = rememberLauncherForActivityResult(
@@ -776,21 +787,13 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         if (uri != null) {
             scope.launch {
                 try {
-                    val rowsSnapshot = pendingExportRows.map { it.toMap() }
-                    val sheetSnapshot = selectedSheetName
-                    val valueSnapshot = values.toMap()
                     val bytes = withContextIO {
-                        TemplateExporter.export(
-                            context,
-                            module,
-                            schema,
-                            if (isXlsx) mapOf(sheetSnapshot to rowsSnapshot)
-                            else mapOf("" to listOf(valueSnapshot))
-                        )
+                        if (!masterFile.isFile) throw IOException("Belum ada file utama. Simpan data terlebih dahulu.")
+                        masterFile.readBytes()
                     }
                     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
                         ?: throw IOException("Tidak dapat menulis file hasil.")
-                    onMessage("File berhasil dibuat dengan data pada template asli.")
+                    onMessage("Salinan terbaru file utama berhasil diekspor.")
                 } catch (e: Exception) {
                     onMessage(e.localizedMessage ?: "Ekspor gagal.")
                 }
@@ -798,155 +801,286 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         }
     }
 
+    fun makePayload(rows: List<Map<String, String>>): String {
+        val array = JsonArray()
+        rows.forEach { row ->
+            val item = JsonObject()
+            row.forEach { (key, value) -> item.addProperty(key, value) }
+            array.add(item)
+        }
+        return array.toString()
+    }
+
+    fun saveCurrentData() {
+        if (!templatesReady) {
+            onMessage("Template asli belum tersedia. Data belum dapat disusun ke file utama.")
+            return
+        }
+        val current = values.toMap()
+        if (current.values.none { it.isNotBlank() }) {
+            onMessage("Isi setidaknya satu kolom sebelum menyimpan.")
+            return
+        }
+
+        val nextRows = if (isXlsx) {
+            records.map { it.toMap() }.toMutableList().apply {
+                if (editingRecordIndex in indices) this[editingRecordIndex] = current
+                else add(current)
+            }
+        } else {
+            // A DOCX/PDF template is one working document. Saving edits the
+            // same master document instead of making one file per submission.
+            listOf(current)
+        }
+
+        if (isXlsx) {
+            val maxRecords = selectedSheet?.get("maxRecords")?.asInt ?: Int.MAX_VALUE
+            if (nextRows.size > maxRecords) {
+                onMessage("Maksimal " + maxRecords + " baris pada template ini.")
+                return
+            }
+        }
+
+        val wasEditing = isXlsx && editingRecordIndex in records.indices
+        saving = true
+        scope.launch {
+            try {
+                withContextIO {
+                    FormStore.write(context, formKey, makePayload(nextRows))
+                    MasterDocumentStore.rebuild(context, module, schema)
+                }
+                records.clear()
+                records.addAll(nextRows)
+                values.clear()
+                editingRecordIndex = -1
+                masterRevision += 1
+                onMessage(
+                    if (isXlsx) {
+                        if (wasEditing) "Perubahan data disimpan ke file Excel utama."
+                        else "Data baru ditambahkan ke file Excel utama."
+                    } else {
+                        "Dokumen utama berhasil diperbarui."
+                    }
+                )
+            } catch (e: Exception) {
+                onMessage("Data belum berhasil disimpan: " + (e.localizedMessage ?: "kesalahan penyimpanan"))
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    fun deleteRecord(index: Int) {
+        if (index !in records.indices) return
+        val nextRows = records.map { it.toMap() }.toMutableList().apply { removeAt(index) }
+        saving = true
+        scope.launch {
+            try {
+                withContextIO {
+                    FormStore.write(context, formKey, makePayload(nextRows))
+                    MasterDocumentStore.rebuild(context, module, schema)
+                }
+                records.clear()
+                records.addAll(nextRows)
+                if (!isXlsx || editingRecordIndex == index) {
+                    values.clear()
+                    editingRecordIndex = -1
+                } else if (editingRecordIndex > index) {
+                    editingRecordIndex -= 1
+                }
+                masterRevision += 1
+                onMessage("Data dihapus dan file utama diperbarui.")
+            } catch (e: Exception) {
+                onMessage("Data gagal dihapus: " + (e.localizedMessage ?: "kesalahan penyimpanan"))
+            } finally {
+                saving = false
+            }
+        }
+    }
+
     Column(modifier.padding(horizontal = 17.dp)) {
         Spacer(Modifier.height(8.dp))
         Surface(color = Mint, shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.CheckCircle, null, tint = Forest, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Isi form saja. Format dokumen sumber dipertahankan saat diekspor.", fontSize = 11.sp, color = ForestDark)
+            Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.CheckCircle, null, tint = Forest, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Data dikelola di aplikasi. File utama diperbarui saat kamu menyimpan.", fontSize = 11.sp, color = ForestDark)
+                }
+                Text(
+                    "Tidak perlu membuat file baru untuk setiap input. Ekspor hanya untuk mengambil salinan terbaru.",
+                    fontSize = 10.sp,
+                    color = ForestDark
+                )
             }
         }
+
         if (module.extension == "pdf") {
             Spacer(Modifier.height(8.dp))
             Surface(color = Color(0xFFFFF4DF), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "Pemetaan tahap ini baru mencakup 8 kolom identitas di halaman 1. Checklist, wawancara, pengukuran, observasi, catatan, dan tanda tangan pada halaman 2–11 belum tersedia.",
+                    "Pemetaan PDF saat ini baru mencakup 8 kolom identitas di halaman 1. Checklist dan bagian halaman 2–11 belum tersedia.",
                     Modifier.padding(11.dp), color = Color(0xFF805515), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
         }
+
         if (isXlsx && sheets.size > 1) {
             Spacer(Modifier.height(10.dp))
-            SheetSelector(sheets.mapNotNull { it.get("name")?.asString }, selectedSheetName) { selectedSheetName = it }
+            SheetSelector(sheets.mapNotNull { it.get("name")?.asString }, selectedSheetName) {
+                selectedSheetName = it
+            }
         }
+
         Spacer(Modifier.height(12.dp))
-        Text(if (isXlsx) "Formulir data" else "Formulir pengisian", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink)
+        Text(if (isXlsx) "Formulir data" else "Formulir dokumen", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink)
         Text(
-            if (isXlsx) "Setiap penyimpanan menambahkan satu baris data ke template."
-            else "Masukkan data pada kolom yang tersedia. Isi akan ditempatkan ke bagian kosong template.",
-            fontSize = 11.sp, color = Muted
+            if (isXlsx) "Isi satu data, simpan ke tabel utama, lalu edit atau hapus baris yang sudah tersimpan."
+            else "Isi atau ubah dokumen yang sama. Setiap penyimpanan memperbarui file utama.",
+            fontSize = 11.sp,
+            color = Muted
         )
         Spacer(Modifier.height(10.dp))
 
         if (!loaded) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Forest) }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Forest)
+            }
         } else if (fields.isEmpty()) {
             EmptyMessage("Form belum tersedia", "Dokumen ini memerlukan pemetaan kolom khusus sebelum dapat diisi melalui aplikasi.")
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 15.dp)
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = PaddingValues(bottom = 14.dp)
             ) {
                 items(visibleFields, key = { it.key }) { field ->
                     SimpleField(field, values[field.key].orEmpty()) { values[field.key] = it }
                 }
-            }
-            if (!isXlsx && availableDocxRows > visibleDocxRows) {
-                OutlinedButton(
-                    onClick = { visibleDocxRows = (visibleDocxRows + 1).coerceAtMost(availableDocxRows) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("＋ Tambah baris", fontSize = 12.sp)
-                }
-            }
 
-            if (isXlsx) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        records.size.toString() + " baris tersimpan untuk sheet ini",
-                        color = Muted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = {
-                        val clean = values.filterValues { it.isNotBlank() }.toMap()
-                        if (clean.isEmpty()) {
-                            onMessage("Isi setidaknya satu kolom sebelum menambah baris.")
-                        } else {
-                            records.add(clean)
-                            values.clear()
-                            onMessage("Baris ditambahkan.")
+                if (!isXlsx && availableDocxRows > visibleDocxRows) {
+                    item {
+                        OutlinedButton(
+                            onClick = { visibleDocxRows = (visibleDocxRows + 1).coerceAtMost(availableDocxRows) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("＋ Tambah baris", fontSize = 12.sp)
                         }
-                    }) { Text("Tambah baris") }
+                    }
+                }
+
+                item {
+                    Text(
+                        if (isXlsx) "DATA TERSIMPAN (" + records.size + ")"
+                        else if (records.isNotEmpty()) "DOKUMEN UTAMA TERSIMPAN"
+                        else "BELUM ADA DOKUMEN TERSIMPAN",
+                        fontSize = 11.sp,
+                        color = Muted,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (isXlsx) {
+                    items(records.size, key = { index -> "record-" + index }) { index ->
+                        val record = records[index]
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, if (editingRecordIndex == index) Forest else Line),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Data #" + (index + 1), fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+                                    if (editingRecordIndex == index) {
+                                        Text("Sedang diedit", fontSize = 10.sp, color = Forest, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                fields.take(4).filter { !record[it.key].isNullOrBlank() }.forEach { field ->
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Text(field.label, color = Muted, fontSize = 10.sp, modifier = Modifier.weight(0.9f))
+                                        Text(record[field.key].orEmpty(), color = Ink, fontSize = 11.sp, modifier = Modifier.weight(1.1f))
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            values.clear()
+                                            values.putAll(record)
+                                            editingRecordIndex = index
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        enabled = !saving
+                                    ) { Text("Edit data", fontSize = 11.sp) }
+                                    TextButton(
+                                        onClick = { deleteRecord(index) },
+                                        enabled = !saving
+                                    ) { Text("Hapus", color = Color(0xFFB54747), fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+                } else if (records.isNotEmpty()) {
+                    item {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, Line),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text("Satu dokumen utama tersimpan untuk template ini.", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Form di atas memuat isi terakhir. Ubah kolomnya lalu tekan Simpan perubahan untuk memperbarui dokumen yang sama.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                                TextButton(
+                                    onClick = { deleteRecord(0) },
+                                    enabled = !saving
+                                ) { Text("Hapus isi dokumen", color = Color(0xFFB54747), fontSize = 11.sp) }
+                            }
+                        }
+                    }
                 }
             }
+        }
 
+        if (loaded && fields.isNotEmpty()) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp, top = 8.dp)
             ) {
+                Button(
+                    onClick = { saveCurrentData() },
+                    modifier = Modifier.weight(1.15f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Forest),
+                    shape = RoundedCornerShape(12.dp),
+                    enabled = !saving
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text(
+                            when {
+                                isXlsx && editingRecordIndex >= 0 -> "Simpan perubahan"
+                                isXlsx -> "Tambah ke tabel"
+                                records.isNotEmpty() -> "Simpan perubahan"
+                                else -> "Simpan dokumen"
+                            },
+                            fontSize = 11.sp
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = {
-                        if (isXlsx && values.values.any { it.isNotBlank() }) {
-                            records.add(values.filterValues { it.isNotBlank() }.toMap())
-                        }
-                        val arr = JsonArray()
-                        (if (isXlsx) records.toList() else listOf(values.toMap())).forEach { map ->
-                            val obj = JsonObject()
-                            map.forEach { (key, value) -> obj.addProperty(key, value) }
-                            arr.add(obj)
-                        }
-                        FormStore.write(context, formKey, arr.toString())
-                        if (isXlsx) values.clear()
-                        onMessage("Draft tersimpan di perangkat.")
+                        if (!masterFile.isFile) onMessage("Belum ada file utama. Simpan data terlebih dahulu.")
+                        else createDocument.launch(suggestedName(module))
                     },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Simpan draft", fontSize = 12.sp) }
-
-                Button(
-                    onClick = {
-                        if (!templatesReady) {
-                            onMessage("Template asli belum dibundel pada APK ini; ekspor belum dapat dilakukan.")
-                        } else {
-                            val currentRow = values.filterValues { it.isNotBlank() }.toMap()
-                            if (isXlsx) {
-                                val allRows = records.map { it.toMap() }.toMutableList()
-                                if (currentRow.isNotEmpty()) allRows.add(currentRow)
-
-                                if (allRows.isEmpty()) {
-                                    onMessage("Isi formulir atau tambahkan baris terlebih dahulu.")
-                                    return@Button
-                                }
-
-                                val maxRecords = selectedSheet?.get("maxRecords")?.asInt ?: Int.MAX_VALUE
-                                if (allRows.size > maxRecords) {
-                                    onMessage("Maksimal " + maxRecords + " baris pada template ini.")
-                                    return@Button
-                                }
-
-                                // Pass exactly this snapshot to CreateDocument's
-                                // delayed callback. Do not rely on the live records list.
-                                pendingExportRows = allRows.map { it.toMap() }
-                                val payload = JsonArray()
-                                pendingExportRows.forEach { row ->
-                                    val obj = JsonObject()
-                                    row.forEach { (key, value) -> obj.addProperty(key, value) }
-                                    payload.add(obj)
-                                }
-                                FormStore.write(context, formKey, payload.toString())
-                            } else {
-                                if (currentRow.isEmpty()) {
-                                    onMessage("Isi formulir terlebih dahulu.")
-                                    return@Button
-                                }
-                                pendingExportRows = emptyList()
-                                val payload = JsonArray()
-                                val obj = JsonObject()
-                                currentRow.forEach { (key, value) -> obj.addProperty(key, value) }
-                                payload.add(obj)
-                                FormStore.write(context, formKey, payload.toString())
-                            }
-                            createDocument.launch(suggestedName(module))
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Forest),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Ekspor " + module.extension.uppercase(Locale.ROOT), fontSize = 12.sp) }
+                    shape = RoundedCornerShape(12.dp),
+                    enabled = !saving && masterFile.isFile
+                ) {
+                    Text("Ekspor salinan", fontSize = 11.sp)
+                }
             }
         }
     }
@@ -1484,6 +1618,69 @@ private object TemplateExporter {
         transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no")
         transformer.transform(DOMSource(doc), StreamResult(output))
         return output.toByteArray()
+    }
+}
+
+private fun decodeStoredRows(payload: String?): List<Map<String, String>> {
+    if (payload.isNullOrBlank()) return emptyList()
+    return try {
+        val parsed = JsonParser.parseString(payload)
+        val elements = if (parsed.isJsonArray) parsed.asJsonArray.toList() else listOf(parsed)
+        elements.mapNotNull { element ->
+            if (!element.isJsonObject) null
+            else element.asJsonObject.entrySet().associate { entry ->
+                entry.key to if (entry.value.isJsonNull) "" else entry.value.asString
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private object MasterDocumentStore {
+    fun file(context: Context, module: KitModule): File {
+        val directory = File(context.filesDir, "kdkmp_master_documents")
+        val safeName = module.id.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+        return File(directory, safeName)
+    }
+
+    fun hasSavedData(context: Context, module: KitModule, schema: JsonObject): Boolean {
+        if (schema.get("type")?.asString == "xlsx") {
+            val sheets = schema.getAsJsonArray("sheets") ?: JsonArray()
+            return sheets.any { sheetElement ->
+                val sheetName = sheetElement.asJsonObject.get("name").asString
+                decodeStoredRows(FormStore.read(context, module.id + "::" + sheetName)).isNotEmpty()
+            }
+        }
+        return decodeStoredRows(FormStore.read(context, module.id)).isNotEmpty()
+    }
+
+    fun rebuild(context: Context, module: KitModule, schema: JsonObject): File {
+        val recordsBySheet: Map<String, List<Map<String, String>>> =
+            if (schema.get("type")?.asString == "xlsx") {
+                val sheets = schema.getAsJsonArray("sheets") ?: JsonArray()
+                sheets.associate { sheetElement ->
+                    val name = sheetElement.asJsonObject.get("name").asString
+                    name to decodeStoredRows(FormStore.read(context, module.id + "::" + name))
+                }
+            } else {
+                "" to decodeStoredRows(FormStore.read(context, module.id)).take(1)
+            }
+
+        val bytes = TemplateExporter.export(context, module, schema, recordsBySheet)
+        val destination = file(context, module)
+        destination.parentFile?.mkdirs()
+        val temporary = File(destination.parentFile, destination.name + ".tmp")
+        temporary.writeBytes(bytes)
+        if (destination.exists() && !destination.delete()) {
+            temporary.delete()
+            throw IOException("File utama lama tidak dapat diperbarui.")
+        }
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
+        }
+        return destination
     }
 }
 

@@ -190,7 +190,7 @@ private object TemplateBootstrap {
                 ZipInputStream(GZIPInputStream(compressed)).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
-                        val clean = entry.name.replace('\\\\', '/').trimStart('/')
+                        val clean = entry.name.replace('\\', '/').trimStart('/')
                         if (clean.isNotBlank() && !clean.split('/').contains("..")) {
                             val target = File(staging, clean)
                             val root = staging.canonicalFile
@@ -222,7 +222,7 @@ private object TemplateBootstrap {
     }
 
     fun source(context: Context, relativePath: String): File {
-        val normalized = relativePath.replace('\\\\', '/').trimStart('/')
+        val normalized = relativePath.replace('\\', '/').trimStart('/')
         val root = File(context.filesDir, "kdkmp_templates").canonicalFile
         val direct = File(root, normalized).canonicalFile
         if (!direct.path.startsWith(root.path + File.separator)) {
@@ -955,13 +955,13 @@ private fun SimpleField(field: InputField, value: String, onChange: (String) -> 
 
 private fun normalizeReaderText(source: String): String {
     return source
-        .replace("\\r\\n", "\\n")
-        .replace('\\r', '\\n')
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
         .lines()
         .map { rawLine ->
             val line = rawLine
-                .replace('\\u00A0', ' ')
-                .replace(Regex("[ \\t]+"), " ")
+                .replace('\u00A0', ' ')
+                .replace(Regex("[ \t]+"), " ")
                 .trim()
             if (line.isBlank()) {
                 ""
@@ -978,8 +978,8 @@ private fun normalizeReaderText(source: String): String {
                 }
             }
         }
-        .joinToString("\\n")
-        .replace(Regex("\\n{3,}"), "\\n\\n")
+        .joinToString("\n")
+        .replace(Regex("\n{3,}"), "\n\n")
         .trim()
 }
 

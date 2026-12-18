@@ -118,6 +118,19 @@ jobs:
               )
           print(f"Data Karyawan: ID -> B{start_row} (header di baris {header_row}).")
 
+          # Regression guard: the XLSX screen must pass the in-progress row
+          # into the exporter after the Android document picker returns.
+          app_source = Path("app/src/main/java/id/kdkmp/kit/MainActivity.kt").read_text()
+          required_export_tokens = [
+              "pendingExportRows = allRows.map",
+              "mapOf(sheetSnapshot to rowsSnapshot)",
+              "TemplateExporter.export("
+          ]
+          missing_tokens = [token for token in required_export_tokens if token not in app_source]
+          if missing_tokens:
+              raise SystemExit("XLSX export current-row wiring is missing: " + ", ".join(missing_tokens))
+          print("XLSX export snapshot check: current form row reaches the exporter.")
+
           with zipfile.ZipFile(assets / "library_assets.zip") as library:
               library_names = [n.replace(chr(92), "/").lstrip("/") for n in library.namelist()]
               if "library_content.json" not in library_names:

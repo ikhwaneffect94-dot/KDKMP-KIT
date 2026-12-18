@@ -1,0 +1,23 @@
+{
+  "totalFiles": 80,
+  "formats": {
+    "xlsx": 40,
+    "docx": 25,
+    "pdf": 11,
+    "pptx": 4
+  },
+  "groups": [
+    {"name": "PENGELOLAAN STOK DAN BARANG", "count": 12},
+    {"name": "BUKU ADMINISTRASI KDKMP", "count": 14},
+    {"name": "PELAPORAN DAN EVALUASI", "count": 10},
+    {"name": "ADMINISTRASI KARYAWAN DAN SDM", "count": 12},
+    {"name": "OPERASIONAL MANAJER KDKMP", "count": 10},
+    {"name": "VERVAL SAPRAS KDKMP", "count": 3},
+    {"name": "KEUANGAN KDKMP", "count": 1},
+    {"name": "DOKUMEN PENDUKUNG", "count": 11},
+    {"name": "MATERI ONBOARDING", "count": 5},
+    {"name": "STRUKTUR KDKMP", "count": 1},
+    {"name": "BUKU SAKU KDKMP", "count": 1}
+  ],
+  "note": "File dan template asli dibaca dari ZIP yang dipilih pengguna saat impor pertama kali."
+}

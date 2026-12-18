@@ -84,11 +84,11 @@ jobs:
           with gzip.open(assets / "source_templates.zip.gz", "rb") as compressed:
               template_bytes = compressed.read()
           with zipfile.ZipFile(io.BytesIO(template_bytes)) as archive:
-              names = [n.replace("\\\\", "/").lstrip("/") for n in archive.namelist() if not n.endswith("/")]
+              names = [n.replace(chr(92), "/").lstrip("/") for n in archive.namelist() if not n.endswith("/")]
           input_modules = [m for m in catalog if m.get("mode") == "input"]
           missing = []
           for module in input_modules:
-              expected = module.get("path", "").replace("\\\\", "/").lstrip("/")
+              expected = module.get("path", "").replace(chr(92), "/").lstrip("/")
               if not expected:
                   missing.append("<path kosong: " + module.get("name", "?") + ">")
                   continue
@@ -105,7 +105,7 @@ jobs:
               raise SystemExit(1)
           print("Semua template input dapat dipetakan ke arsip.")
           with zipfile.ZipFile(assets / "library_assets.zip") as library:
-              library_names = [n.replace("\\\\", "/").lstrip("/") for n in library.namelist()]
+              library_names = [n.replace(chr(92), "/").lstrip("/") for n in library.namelist()]
               if "library_content.json" not in library_names:
                   raise SystemExit("library_content.json tidak berada di root paket pustaka.")
           PY

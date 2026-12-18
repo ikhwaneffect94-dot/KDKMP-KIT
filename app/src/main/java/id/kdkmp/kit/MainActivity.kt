@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -15,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -77,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -149,7 +152,8 @@ private data class ReaderContent(
     val title: String,
     val format: String,
     val content: String?,
-    val scanned: Boolean
+    val scanned: Boolean,
+    val pageImages: List<String> = emptyList()
 )
 
 class MainActivity : ComponentActivity() {
@@ -157,6 +161,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         PDFBoxResourceLoader.init(applicationContext)
         TemplateBootstrap.install(applicationContext)
+        LibraryBootstrap.install(applicationContext)
         setContent { KdkmpKitApp() }
     }
 }
@@ -212,6 +217,48 @@ private object TemplateBootstrap {
     }
 
     fun available(context: Context): Boolean = File(context.filesDir, "kdkmp_templates/.installed").exists()
+}
+
+
+private object LibraryBootstrap {
+    fun install(context: Context): Boolean {
+        val destination = File(context.filesDir, "kdkmp_library")
+        if (File(destination, "library_content.json").exists()) return true
+        if (context.assets.list("")?.contains("library_assets.zip") != true) return false
+        val staging = File(context.filesDir, "kdkmp_library_staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            context.assets.open("library_assets.zip").use { input ->
+                ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val normalized = entry.name.replace('\\', '/').trimStart('/')
+                        if (normalized.isNotBlank() && !normalized.split('/').contains("..")) {
+                            val target = File(staging, normalized)
+                            val root = staging.canonicalFile
+                            val canonical = target.canonicalFile
+                            if (canonical.path.startsWith(root.path + File.separator) || canonical == root) {
+                                if (entry.isDirectory) target.mkdirs() else {
+                                    target.parentFile?.mkdirs()
+                                    FileOutputStream(target).use { out -> zip.copyTo(out) }
+                                }
+                            }
+                        }
+                        zip.closeEntry()
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+            if (!File(staging, "library_content.json").exists()) throw IOException("Indeks pustaka tidak ditemukan.")
+            destination.deleteRecursively()
+            if (!staging.renameTo(destination)) throw IOException("Paket pustaka tidak dapat dipasang.")
+            return true
+        } catch (_: Exception) {
+            staging.deleteRecursively()
+            return false
+        }
+    }
 }
 
 private object FormStore : SQLiteOpenHelperHolder() {
@@ -279,7 +326,7 @@ private object CatalogRepository {
 
     fun readers(context: Context): Map<String, ReaderContent> {
         val raw = try {
-            GZIPInputStream(context.assets.open("library_content.json.gz")).bufferedReader().use { it.readText() }
+            File(context.filesDir, "kdkmp_library/library_content.json").readText()
         } catch (_: Exception) { return emptyMap() }
         val array = JsonParser.parseString(raw).asJsonArray
         return array.associate { el ->
@@ -290,7 +337,13 @@ private object CatalogRepository {
                 o.get("title")?.asString ?: path,
                 o.get("format")?.asString ?: "docx",
                 o.get("content")?.takeUnless { it.isJsonNull }?.asString,
-                o.get("scannedOrImageBased")?.asBoolean ?: false
+                o.get("scannedOrImageBased")?.asBoolean ?: false,
+                run {
+                    val group = o.get("pageGroup")?.takeUnless { it.isJsonNull }?.asString
+                    val count = o.get("pageCount")?.asInt ?: 0
+                    if (group.isNullOrBlank() || count <= 0) emptyList()
+                    else (1..count).map { group + "/" + String.format(Locale.US, "%03d.webp", it) }
+                }
             )
         }
     }
@@ -823,13 +876,14 @@ private fun SimpleField(field: InputField, value: String, onChange: (String) -> 
 
 @Composable
 private fun ReaderScreen(module: KitModule, reader: ReaderContent?, modifier: Modifier) {
-    Column(modifier.padding(17.dp)) {
+    val context = LocalContext.current
+    Column(modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
         Surface(color = Color.White, shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Line)) {
-            Column(Modifier.padding(14.dp)) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Book, null, tint = Forest)
                     Spacer(Modifier.width(8.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(module.title, fontWeight = FontWeight.Bold, color = Ink, fontSize = 14.sp)
                         Text(module.extension.uppercase(Locale.ROOT) + " • Bahan bacaan", color = Muted, fontSize = 10.sp)
                     }
@@ -837,12 +891,31 @@ private fun ReaderScreen(module: KitModule, reader: ReaderContent?, modifier: Mo
                 Spacer(Modifier.height(8.dp))
                 Divider(color = Line)
                 Spacer(Modifier.height(8.dp))
-                if (reader?.scanned == true) {
-                    Text("Dokumen sumber berupa halaman gambar/scan. Pembaca internal membutuhkan halaman asli yang dibundel agar tampilan visualnya dapat ditampilkan.", fontSize = 12.sp, color = Muted, lineHeight = 18.sp)
-                } else if (reader?.content.isNullOrBlank()) {
-                    Text("Isi materi belum tersedia dalam indeks bacaan aplikasi.", fontSize = 12.sp, color = Muted)
-                } else {
-                    Text(reader!!.content!!, fontSize = 12.sp, color = Ink, lineHeight = 19.sp)
+                when {
+                    reader == null -> Text("Isi materi belum tersedia di dalam pustaka aplikasi.", fontSize = 12.sp, color = Muted)
+                    reader.pageImages.isNotEmpty() -> {
+                        Text(reader.pageImages.size.toString() + " halaman • tampil di dalam aplikasi", fontSize = 10.sp, color = Muted)
+                        Spacer(Modifier.height(6.dp))
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(reader.pageImages) { relative ->
+                                val bitmap = remember(relative) {
+                                    BitmapFactory.decodeFile(File(context.filesDir, "kdkmp_library/" + relative).absolutePath)
+                                }
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap.asImageBitmap(),
+                                        contentDescription = module.title,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentScale = ContentScale.FillWidth
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    reader.content.isNullOrBlank() -> Text("Isi materi belum tersedia dalam indeks bacaan aplikasi.", fontSize = 12.sp, color = Muted)
+                    else -> LazyColumn {
+                        item { Text(reader.content!!, fontSize = 12.sp, color = Ink, lineHeight = 19.sp) }
+                    }
                 }
             }
         }

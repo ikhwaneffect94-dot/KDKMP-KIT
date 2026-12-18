@@ -16,6 +16,26 @@ android {
         versionName = "1.5.1"
     }
 
+    // A dedicated keystore is restored from GitHub Actions cache. This keeps
+    // the APK signing identity identical between separate hosted runners.
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file(
+                System.getenv("KDKMP_SIGNING_KEY_FILE")
+                    ?: "${System.getProperty("user.home")}/.android/kdkmp-kit.keystore"
+            )
+            storePassword = "kdkmpkit2026"
+            keyAlias = "kdkmpkit"
+            keyPassword = "kdkmpkit2026"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
+    }
+
     buildFeatures {
         compose = true
     }

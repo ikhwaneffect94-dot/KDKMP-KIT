@@ -1740,7 +1740,7 @@ private object MasterDocumentStore {
             } else {
                 val stored = decodeStoredRows(FormStore.read(context, module.id)).take(1)
                 val blankMap = buildFields(schema, null, false).associate { it.key to "" }
-                "" to if (stored.isEmpty()) listOf(blankMap) else stored
+                mapOf("" to (if (stored.isEmpty()) listOf(blankMap) else stored))
             }
 
         val bytes = TemplateExporter.export(context, module, schema, recordsBySheet)

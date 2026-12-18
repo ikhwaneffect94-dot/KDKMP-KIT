@@ -743,17 +743,25 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
     }
     val values = remember(formKey) { mutableStateMapOf<String, String>() }
     val records = remember(formKey) { mutableStateListOf<Map<String, String>>() }
+    // Keep an immutable snapshot while the Android file picker is open.
+    // The export callback runs later and must include the row currently being edited.
+    var pendingExportRows by remember(formKey) {
+        mutableStateOf<List<Map<String, String>>>(emptyList())
+    }
     var loaded by remember(formKey) { mutableStateOf(false) }
     LaunchedEffect(formKey) {
         values.clear()
         records.clear()
+        pendingExportRows = emptyList()
         val raw = FormStore.read(context, formKey)
         if (!raw.isNullOrBlank()) {
             try {
                 val arr = JsonParser.parseString(raw).asJsonArray
                 arr.forEach { item ->
                     val map = mutableMapOf<String, String>()
-                    item.asJsonObject.entrySet().forEach { (k, v) -> map[k] = if (v.isJsonNull) "" else v.asString }
+                    item.asJsonObject.entrySet().forEach { (k, v) ->
+                        map[k] = if (v.isJsonNull) "" else v.asString
+                    }
                     records.add(map)
                 }
             } catch (_: Exception) { }
@@ -762,16 +770,27 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         loaded = true
     }
 
-    val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mimeFor(module.extension))) { uri ->
+    val createDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(mimeFor(module.extension))
+    ) { uri ->
         if (uri != null) {
             scope.launch {
                 try {
+                    val rowsSnapshot = pendingExportRows.map { it.toMap() }
+                    val sheetSnapshot = selectedSheetName
+                    val valueSnapshot = values.toMap()
                     val bytes = withContextIO {
-                        TemplateExporter.export(context, module, schema, if (isXlsx) mapOf(selectedSheetName to records.toList()) else mapOf("" to listOf(values.toMap())))
+                        TemplateExporter.export(
+                            context,
+                            module,
+                            schema,
+                            if (isXlsx) mapOf(sheetSnapshot to rowsSnapshot)
+                            else mapOf("" to listOf(valueSnapshot))
+                        )
                     }
                     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
                         ?: throw IOException("Tidak dapat menulis file hasil.")
-                    onMessage("File berhasil dibuat dengan template asli.")
+                    onMessage("File berhasil dibuat dengan data pada template asli.")
                 } catch (e: Exception) {
                     onMessage(e.localizedMessage ?: "Ekspor gagal.")
                 }
@@ -826,40 +845,50 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
             }
             if (!isXlsx && availableDocxRows > visibleDocxRows) {
                 OutlinedButton(
-                    onClick = { visibleDocxRows = (visibleDocxRows + 1).coerceAtMost(availableDocxRows) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("＋ Tambah baris", fontSize = 12.sp)
-                }
-            }
-            if (isXlsx) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(records.size.toString() + " baris tersimpan untuk sheet ini", color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        val clean = values.filterValues { it.isNotBlank() }.toMap()
-                        if (clean.isEmpty()) onMessage("Isi setidaknya satu kolom sebelum menambah baris.")
-                        else {
-                            records.add(clean)
-                            values.clear()
-                            onMessage("Baris ditambahkan.")
-                        }
-                    }) { Text("Tambah baris") }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                OutlinedButton(
                     onClick = {
-                        if (isXlsx && values.values.any { it.isNotBlank() }) records.add(values.filterValues { it.isNotBlank() }.toMap())
-                        val arr = JsonArray()
-                        (if (isXlsx) records.toList() else listOf(values.toMap())).forEach { map ->
-                            val obj = JsonObject()
-                            map.forEach { (k, v) -> obj.addProperty(k, v) }
-                            arr.add(obj)
+                        if (!templatesReady) {
+                            onMessage("Template asli belum dibundel pada APK ini; ekspor belum dapat dilakukan.")
+                        } else {
+                            val currentRow = values.filterValues { it.isNotBlank() }.toMap()
+                            if (isXlsx) {
+                                val allRows = records.map { it.toMap() }.toMutableList()
+                                if (currentRow.isNotEmpty()) allRows.add(currentRow)
+
+                                if (allRows.isEmpty()) {
+                                    onMessage("Isi formulir atau tambahkan baris terlebih dahulu.")
+                                    return@Button
+                                }
+
+                                val maxRecords = selectedSheet?.get("maxRecords")?.asInt ?: Int.MAX_VALUE
+                                if (allRows.size > maxRecords) {
+                                    onMessage("Maksimal " + maxRecords + " baris pada template ini.")
+                                    return@Button
+                                }
+
+                                // Persist and export the exact same row list, including
+                                // the current input row even when Tambah baris was not tapped.
+                                pendingExportRows = allRows.map { it.toMap() }
+                                val payload = JsonArray()
+                                pendingExportRows.forEach { row ->
+                                    val obj = JsonObject()
+                                    row.forEach { (key, value) -> obj.addProperty(key, value) }
+                                    payload.add(obj)
+                                }
+                                FormStore.write(context, formKey, payload.toString())
+                            } else {
+                                if (currentRow.isEmpty()) {
+                                    onMessage("Isi formulir terlebih dahulu.")
+                                    return@Button
+                                }
+                                pendingExportRows = emptyList()
+                                val payload = JsonArray()
+                                val obj = JsonObject()
+                                currentRow.forEach { (key, value) -> obj.addProperty(key, value) }
+                                payload.add(obj)
+                                FormStore.write(context, formKey, payload.toString())
+                            }
+                            createDocument.launch(suggestedName(module))
                         }
-                        FormStore.write(context, formKey, arr.toString())
-                        if (isXlsx) values.clear()
-                        onMessage("Draft tersimpan di perangkat.")
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)

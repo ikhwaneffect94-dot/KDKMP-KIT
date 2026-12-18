@@ -667,6 +667,17 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
     val selectedSheet = remember(sheets, selectedSheetName) { sheets.firstOrNull { it.get("name")?.asString == selectedSheetName } }
     val formKey = module.id + if (isXlsx) "::" + selectedSheetName else ""
     val fields = remember(module.id, selectedSheetName) { buildFields(schema, selectedSheet, isXlsx) }
+    val docxRowIndexes = remember(fields, isXlsx) {
+        if (isXlsx) emptyList() else fields.mapNotNull { Regex("^t\\d+r(\\d+)c\\d+$").find(it.key)?.groupValues?.get(1)?.toIntOrNull() }.distinct().sorted()
+    }
+    val availableDocxRows = docxRowIndexes.size
+    var visibleDocxRows by remember(formKey) { mutableIntStateOf(1) }
+    val visibleFields = remember(fields, isXlsx, visibleDocxRows) {
+        if (isXlsx) fields else fields.filter { field ->
+            val row = Regex("^t\\d+r(\\d+)c\\d+$").find(field.key)?.groupValues?.get(1)?.toIntOrNull()
+            row == null || (docxRowIndexes.indexOf(row) < visibleDocxRows)
+        }
+    }
     val values = remember(formKey) { mutableStateMapOf<String, String>() }
     val records = remember(formKey) { mutableStateListOf<Map<String, String>>() }
     var loaded by remember(formKey) { mutableStateOf(false) }
@@ -746,8 +757,17 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 15.dp)
             ) {
-                items(fields, key = { it.key }) { field ->
+                items(visibleFields, key = { it.key }) { field ->
                     SimpleField(field, values[field.key].orEmpty()) { values[field.key] = it }
+                }
+            }
+            if (!isXlsx && availableDocxRows > visibleDocxRows) {
+                OutlinedButton(
+                    onClick = { visibleDocxRows = (visibleDocxRows + 1).coerceAtMost(availableDocxRows) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("＋ Tambah baris", fontSize = 12.sp)
                 }
             }
             if (isXlsx) {
@@ -988,7 +1008,7 @@ private fun buildFields(schema: JsonObject, selectedSheet: JsonObject?, isXlsx: 
                             val column = col.get("column").asInt
                             val label = col.get("label").asString
                             val key = "t" + tableNo + "r" + actualRow + "c" + column
-                            result.add(InputField(key, label + " • Baris " + (rowIndex + 1), col.get("type")?.asString ?: "text"))
+                            result.add(InputField(key, label, col.get("type")?.asString ?: "text"))
                         }
                     }
                 }

@@ -714,6 +714,15 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                 Text("Isi form saja. Format dokumen sumber dipertahankan saat diekspor.", fontSize = 11.sp, color = ForestDark)
             }
         }
+        if (module.extension == "pdf") {
+            Spacer(Modifier.height(8.dp))
+            Surface(color = Color(0xFFFFF4DF), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "Pemetaan tahap ini baru mencakup 8 kolom identitas di halaman 1. Checklist, wawancara, pengukuran, observasi, catatan, dan tanda tangan pada halaman 2–11 belum tersedia.",
+                    Modifier.padding(11.dp), color = Color(0xFF805515), fontSize = 11.sp, lineHeight = 16.sp
+                )
+            }
+        }
         if (isXlsx && sheets.size > 1) {
             Spacer(Modifier.height(10.dp))
             SheetSelector(sheets.mapNotNull { it.get("name")?.asString }, selectedSheetName) { selectedSheetName = it }

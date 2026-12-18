@@ -1,6 +1,7 @@
 package id.kdkmp.kit
 
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.documentfile.provider.DocumentFile
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -758,6 +760,7 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
     var masterRevision by remember(module.id) { mutableIntStateOf(0) }
     val masterFile = remember(module.id) { MasterDocumentStore.file(context, module) }
     val masterReady = masterRevision >= 0 && masterFile.isFile
+    var masterFolderLabel by remember(module.id) { mutableStateOf(MasterDocumentStore.folderName(context)) }
     val formListState = remember(formKey) { androidx.compose.foundation.lazy.LazyListState() }
 
     LaunchedEffect(formKey) {
@@ -776,11 +779,44 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         try {
             val exists = withContextIO { MasterDocumentStore.hasSavedData(context, module, schema) }
             if (exists) {
-                withContextIO { MasterDocumentStore.rebuild(context, module, schema) }
+                val rebuilt = withContextIO { MasterDocumentStore.rebuild(context, module, schema) }
+                withContextIO { MasterDocumentStore.syncToFolder(context, module, rebuilt) }
                 masterRevision += 1
             }
         } catch (e: Exception) {
             onMessage("Data tersimpan, tetapi file utama belum dapat diperbarui: " + (e.localizedMessage ?: "kesalahan file"))
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    MasterDocumentStore.setFolder(context, treeUri)
+                    masterFolderLabel = MasterDocumentStore.folderName(context)
+                    val synced = withContextIO {
+                        if (MasterDocumentStore.hasSavedData(context, module, schema)) {
+                            val rebuilt = MasterDocumentStore.rebuild(context, module, schema)
+                            MasterDocumentStore.syncToFolder(context, module, rebuilt)
+                        } else {
+                            true
+                        }
+                    }
+                    masterRevision += 1
+                    onMessage(
+                        if (synced) "Folder utama disiapkan. File akan diperbarui di folder yang sama setiap kali data disimpan."
+                        else "Folder dipilih, tetapi file utama belum berhasil disalin. Periksa izin folder lalu pilih ulang."
+                    )
+                } catch (e: Exception) {
+                    onMessage("Folder utama gagal disiapkan: " + (e.localizedMessage ?: "izin tidak tersedia"))
+                }
+            }
         }
     }
 
@@ -850,9 +886,10 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         saving = true
         scope.launch {
             try {
-                withContextIO {
+                val folderSynced = withContextIO {
                     FormStore.write(context, formKey, makePayload(nextRows))
-                    MasterDocumentStore.rebuild(context, module, schema)
+                    val rebuilt = MasterDocumentStore.rebuild(context, module, schema)
+                    MasterDocumentStore.syncToFolder(context, module, rebuilt)
                 }
                 records.clear()
                 records.addAll(nextRows)
@@ -860,11 +897,14 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                 editingRecordIndex = -1
                 masterRevision += 1
                 onMessage(
-                    if (isXlsx) {
-                        if (wasEditing) "Perubahan data disimpan ke file Excel utama."
-                        else "Data baru ditambahkan ke file Excel utama."
-                    } else {
-                        "Dokumen utama berhasil diperbarui."
+                    when {
+                        MasterDocumentStore.hasFolder(context) && folderSynced ->
+                            "Data tersimpan. File utama di folder pilihan sudah diperbarui."
+                        MasterDocumentStore.hasFolder(context) ->
+                            "Data tersimpan di aplikasi, tetapi file di folder pilihan gagal diperbarui. Pilih ulang folder utama."
+                        isXlsx && wasEditing -> "Perubahan data tersimpan. Pilih folder utama agar satu file Excel ikut diperbarui."
+                        isXlsx -> "Data baru tersimpan. Pilih folder utama agar satu file Excel ikut diperbarui."
+                        else -> "Dokumen tersimpan. Pilih folder utama agar satu file dokumen ikut diperbarui."
                     }
                 )
             } catch (e: Exception) {
@@ -881,9 +921,10 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         saving = true
         scope.launch {
             try {
-                withContextIO {
+                val folderSynced = withContextIO {
                     FormStore.write(context, formKey, makePayload(nextRows))
-                    MasterDocumentStore.rebuild(context, module, schema)
+                    val rebuilt = MasterDocumentStore.rebuild(context, module, schema)
+                    MasterDocumentStore.syncToFolder(context, module, rebuilt)
                 }
                 records.clear()
                 records.addAll(nextRows)
@@ -894,7 +935,10 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                     editingRecordIndex -= 1
                 }
                 masterRevision += 1
-                onMessage("Data dihapus dan file utama diperbarui.")
+                onMessage(
+                    if (MasterDocumentStore.hasFolder(context) && folderSynced) "Data dihapus. File utama di folder pilihan ikut diperbarui."
+                    else "Data dihapus dari penyimpanan aplikasi. File utama lokal sudah diperbarui."
+                )
             } catch (e: Exception) {
                 onMessage("Data gagal dihapus: " + (e.localizedMessage ?: "kesalahan penyimpanan"))
             } finally {
@@ -912,8 +956,19 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
                     Spacer(Modifier.width(8.dp))
                     Text("Data dikelola di aplikasi. File utama diperbarui saat kamu menyimpan.", fontSize = 11.sp, color = ForestDark)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Folder utama: " + (masterFolderLabel ?: "belum dipilih"),
+                        fontSize = 10.sp,
+                        color = ForestDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { folderPicker.launch(null) }) {
+                        Text(if (masterFolderLabel == null) "Pilih folder" else "Ubah folder", fontSize = 10.sp)
+                    }
+                }
                 Text(
-                    "Tidak perlu membuat file baru untuk setiap input. Ekspor hanya untuk mengambil salinan terbaru.",
+                    "Satu file per template akan diperbarui otomatis. Ekspor salinan hanya untuk backup/berbagi.",
                     fontSize = 10.sp,
                     color = ForestDark
                 )
@@ -1703,6 +1758,46 @@ private object MasterDocumentStore {
         }
         return destination
     }
+    private const val PREFERENCES = "kdkmp_master_storage"
+    private const val FOLDER_KEY = "master_folder_uri"
+
+    fun hasFolder(context: Context): Boolean = folderUri(context) != null
+
+    private fun folderUri(context: Context): Uri? =
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .getString(FOLDER_KEY, null)?.let(Uri::parse)
+
+    fun setFolder(context: Context, uri: Uri) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString(FOLDER_KEY, uri.toString()).apply()
+    }
+
+    fun folderName(context: Context): String? {
+        val uri = folderUri(context) ?: return null
+        return DocumentFile.fromTreeUri(context, uri)?.name ?: "Folder utama dipilih"
+    }
+
+    fun syncToFolder(context: Context, module: KitModule, source: File): Boolean {
+        val treeUri = folderUri(context) ?: return false
+        return try {
+            val directory = DocumentFile.fromTreeUri(context, treeUri)
+                ?: throw IOException("Folder utama tidak dapat dibuka.")
+            if (!directory.canWrite()) throw IOException("Folder utama tidak memiliki izin tulis.")
+
+            val outputName = suggestedName(module)
+            val existing = directory.findFile(outputName)
+            val target = existing ?: directory.createFile(mimeFor(module.extension), outputName)
+                ?: throw IOException("File utama tidak dapat dibuat.")
+
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw IOException("File utama tidak dapat diperbarui.")
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
 }
 
 private fun prettyCategory(category: String): String = when (category) {

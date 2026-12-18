@@ -179,15 +179,34 @@ private object TemplateBootstrap {
         val existingCount = countTemplates(destination)
         if (File(destination, ".installed").exists() && existingCount >= 40) return true
 
-        val assetPresent = context.assets.list("")?.contains("source_templates.zip.gz") == true
-        if (!assetPresent) return existingCount >= 40
+        val assetNames = context.assets.list("")?.toSet().orEmpty()
+        val assetName = when {
+            "source_templates.zip" in assetNames -> "source_templates.zip"
+            "source_templates.zip.gz" in assetNames -> "source_templates.zip.gz"
+            else -> null
+        }
+        if (assetName == null) return existingCount >= 40
 
         val staging = File(context.filesDir, "kdkmp_templates_staging")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
-            context.assets.open("source_templates.zip.gz").use { compressed ->
-                ZipInputStream(GZIPInputStream(compressed)).use { zip ->
+            context.assets.open(assetName).use { source ->
+                // Android's asset packager may transparently expand a .gz asset
+                // and expose it as source_templates.zip. Detect the stream header
+                // instead of relying on the original filename.
+                val buffered = java.io.BufferedInputStream(source)
+                buffered.mark(2)
+                val magic = ByteArray(2)
+                val magicCount = buffered.read(magic)
+                buffered.reset()
+                val archiveStream = if (
+                    magicCount == 2 &&
+                    magic[0] == 0x1f.toByte() &&
+                    magic[1] == 0x8b.toByte()
+                ) GZIPInputStream(buffered) else buffered
+
+                ZipInputStream(archiveStream).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         val clean = entry.name.replace('\\', '/').trimStart('/')

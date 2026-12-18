@@ -1,0 +1,25 @@
+name: Keep KDKMP APK signing identity
+
+on:
+  schedule:
+    - cron: "17 3 */5 * *"
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-signing-key-cache:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore the stable APK signing key
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/kdkmp-kit.keystore
+          key: kdkmp-kit-signing-v1
+
+      - name: Verify signing key is still available
+        run: |
+          test -s "$HOME/.android/kdkmp-kit.keystore" || {
+            echo "::error::Stable KDKMP signing key cache is missing. Stop APK releases until the original key is restored."
+            exit 1
+          }

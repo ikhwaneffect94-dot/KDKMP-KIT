@@ -1,5 +1,7 @@
 package id.kdkmp.kit
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
@@ -30,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -84,6 +87,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +108,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.GZIPInputStream
@@ -147,7 +152,8 @@ private data class InputField(
     val key: String,
     val label: String,
     val type: String = "text",
-    val options: List<String> = emptyList()
+    val options: List<String> = emptyList(),
+    val maxLength: Int? = null
 )
 
 private data class ReaderContent(
@@ -736,7 +742,7 @@ private fun FormEditorScreen(module: KitModule, modifier: Modifier, onMessage: (
         sheets.firstOrNull { it.get("name")?.asString == selectedSheetName }
     }
     val formKey = module.id + if (isXlsx) "::" + selectedSheetName else ""
-    val fields = remember(module.id, selectedSheetName) { buildFields(schema, selectedSheet, isXlsx) }
+    val fields = remember(module.id, selectedSheetName) { buildFields(schema, selectedSheet, isXlsx).map(::smartInputField) }
     val docxRowIndexes = remember(fields, isXlsx) {
         if (isXlsx) emptyList()
         else fields.mapNotNull {
@@ -1166,44 +1172,187 @@ private fun SheetSelector(names: List<String>, selected: String, onSelect: (Stri
 
 @Composable
 private fun SimpleField(field: InputField, value: String, onChange: (String) -> Unit) {
+    val context = LocalContext.current
+    var expanded by remember(field.key) { mutableStateOf(false) }
+
+    fun openDatePicker() {
+        val calendar = Calendar.getInstance()
+        Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").matchEntire(value.trim())?.let { match ->
+            runCatching {
+                calendar.set(
+                    match.groupValues[1].toInt(),
+                    match.groupValues[2].toInt() - 1,
+                    match.groupValues[3].toInt()
+                )
+            }
+        }
+        DatePickerDialog(
+            context,
+            { _, year, month, day ->
+                onChange(String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day))
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    fun openTimePicker() {
+        val pieces = value.split(":")
+        val hour = pieces.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 8
+        val minute = pieces.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        TimePickerDialog(
+            context,
+            { _, selectedHour, selectedMinute ->
+                onChange(String.format(Locale.US, "%02d:%02d", selectedHour, selectedMinute))
+            },
+            hour,
+            minute,
+            true
+        ).show()
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(field.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-        if (field.type == "select" && field.options.isNotEmpty()) {
-            var expanded by remember(field.key) { mutableStateOf(false) }
-            Box {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = {},
-                    modifier = Modifier.fillMaxWidth().clickable { expanded = true },
-                    readOnly = true,
-                    placeholder = { Text("Pilih " + field.label.lowercase(Locale.ROOT), color = Muted, fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    trailingIcon = { Text("⌄", color = Muted) }
-                )
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    field.options.forEach { option ->
-                        DropdownMenuItem(text = { Text(option) }, onClick = { onChange(option); expanded = false })
+
+        when {
+            field.type == "select" && field.options.isNotEmpty() -> {
+                Box {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = {},
+                        modifier = Modifier.fillMaxWidth().clickable { expanded = true },
+                        readOnly = true,
+                        placeholder = { Text("Pilih " + field.label.lowercase(Locale.ROOT), color = Muted, fontSize = 12.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        trailingIcon = { TextButton(onClick = { expanded = true }) { Text("Pilih") } }
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        field.options.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option) },
+                                onClick = { onChange(option); expanded = false }
+                            )
+                        }
                     }
                 }
             }
-        } else {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onChange,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(when (field.type) {
-                    "date" -> "YYYY-MM-DD"
-                    "time" -> "HH:MM"
-                    "number" -> "Masukkan angka"
-                    else -> "Masukkan " + field.label.lowercase(Locale.ROOT)
-                }, fontSize = 12.sp, color = Muted) },
-                singleLine = field.type != "multiline",
-                minLines = if (field.type == "multiline") 3 else 1,
-                shape = RoundedCornerShape(12.dp)
-            )
+            field.type == "date" -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxWidth().clickable { openDatePicker() },
+                    placeholder = { Text("Pilih tanggal", fontSize = 12.sp, color = Muted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    trailingIcon = { TextButton(onClick = { openDatePicker() }) { Text("Kalender") } }
+                )
+            }
+            field.type == "time" -> {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxWidth().clickable { openTimePicker() },
+                    placeholder = { Text("Pilih waktu", fontSize = 12.sp, color = Muted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    trailingIcon = { TextButton(onClick = { openTimePicker() }) { Text("Jam") } }
+                )
+            }
+            else -> {
+                val keyboard = when (field.type) {
+                    "number" -> KeyboardType.Number
+                    "decimal" -> KeyboardType.Decimal
+                    "phone" -> KeyboardType.Phone
+                    "email" -> KeyboardType.Email
+                    else -> KeyboardType.Text
+                }
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { proposed ->
+                        val filtered = when (field.type) {
+                            "number" -> proposed.filter(Char::isDigit)
+                            "decimal" -> proposed.filter { it.isDigit() || it == '.' || it == ',' }
+                            "phone" -> proposed.filter { it.isDigit() || it == '+' }
+                            else -> proposed
+                        }
+                        onChange(if (field.maxLength != null) filtered.take(field.maxLength) else filtered)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            when (field.type) {
+                                "number" -> "Masukkan angka"
+                                "decimal" -> "Masukkan angka"
+                                "phone" -> "Masukkan nomor telepon"
+                                "email" -> "nama@email.com"
+                                "multiline" -> "Masukkan " + field.label.lowercase(Locale.ROOT)
+                                else -> "Masukkan " + field.label.lowercase(Locale.ROOT)
+                            },
+                            fontSize = 12.sp,
+                            color = Muted
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    singleLine = field.type != "multiline",
+                    minLines = if (field.type == "multiline") 3 else 1,
+                    shape = RoundedCornerShape(12.dp),
+                    supportingText = if (field.maxLength != null) {
+                        { Text(value.length.toString() + "/" + field.maxLength + " digit", fontSize = 10.sp) }
+                    } else null
+                )
+            }
         }
     }
+}
+
+private fun smartInputField(field: InputField): InputField {
+    val label = field.label.lowercase(Locale.ROOT).trim()
+    val key = field.key.lowercase(Locale.ROOT)
+    val combined = "$label $key"
+    if (field.options.isNotEmpty()) return field.copy(type = "select")
+
+    val options = when {
+        "jenis kelamin" in combined || Regex("\\bgender\\b").containsMatchIn(combined) ->
+            listOf("Laki-laki", "Perempuan")
+        "status kepegawaian" in combined || "status pegawai" in combined ->
+            listOf("PNS", "PPPK", "Pegawai Tetap", "Pegawai Kontrak", "Honorer", "Tenaga Pendukung", "Lainnya")
+        "status aktif" in combined || "keaktifan" in combined ->
+            listOf("Aktif", "Tidak Aktif")
+        "pendidikan terakhir" in combined || "tingkat pendidikan" in combined ->
+            listOf("SD", "SMP", "SMA", "SMK", "D1", "D2", "D3", "D4", "S1", "S2", "S3")
+        Regex("\\bagama\\b").containsMatchIn(combined) ->
+            listOf("Islam", "Kristen", "Katolik", "Hindu", "Buddha", "Konghucu", "Lainnya")
+        "status perkawinan" in combined || "status pernikahan" in combined ->
+            listOf("Belum Kawin", "Kawin", "Cerai Hidup", "Cerai Mati")
+        "golongan darah" in combined ->
+            listOf("A", "B", "AB", "O")
+        else -> emptyList()
+    }
+    if (options.isNotEmpty()) return field.copy(type = "select", options = options)
+
+    val maxLength = when {
+        Regex("\\bnik\\b").containsMatchIn(label) || "nomor induk kependudukan" in label -> 16
+        Regex("\\bnip\\b").containsMatchIn(label) -> 18
+        Regex("\\bnpwp\\b").containsMatchIn(label) -> 16
+        "kode pos" in label || "kodepos" in label -> 5
+        Regex("\\b(no|nomor) ?(hp|handphone|telepon)\\b").containsMatchIn(label) -> 15
+        else -> field.maxLength
+    }
+    val inferredType = when {
+        "tanggal" in combined || Regex("\\btgl\\b").containsMatchIn(combined) || field.type == "date" -> "date"
+        "waktu" in combined || Regex("\\bjam\\b").containsMatchIn(combined) || field.type == "time" -> "time"
+        maxLength != null || Regex("\\b(nik|nip|npwp|kode pos|kodepos)\\b").containsMatchIn(label) -> "number"
+        Regex("\\b(no|nomor) ?(hp|handphone|telepon)\\b").containsMatchIn(label) || "nomor telepon" in label -> "phone"
+        "email" in combined -> "email"
+        listOf("alamat", "keterangan", "catatan", "uraian", "deskripsi", "keperluan", "alasan").any { it in label } -> "multiline"
+        listOf("jumlah", "qty", "kuantitas", "nominal", "harga", "gaji", "total", "volume", "berat", "tinggi").any { it in label } -> "decimal"
+        else -> field.type
+    }
+    return field.copy(type = inferredType, maxLength = maxLength)
 }
 
 private fun normalizeReaderText(source: String): String {
@@ -1679,9 +1828,32 @@ private object TemplateExporter {
     }
 
     private fun parseXml(bytes: ByteArray): Document {
+        // Android's XML parser may not recognize the Xerces-only disallow-doctype
+        // feature. The old direct setFeature() call therefore failed before the
+        // spreadsheet could be saved on some devices. OOXML parts never need a
+        // DOCTYPE, so reject it explicitly and apply supported JAXP hardening flags.
+        val xmlText = String(bytes, Charsets.UTF_8)
+        if (Regex("(?is)<!DOCTYPE").containsMatchIn(xmlText)) {
+            throw IOException("Template XML tidak boleh memuat deklarasi DOCTYPE.")
+        }
+
         val factory = DocumentBuilderFactory.newInstance()
         factory.isNamespaceAware = true
-        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        runCatching { factory.isXIncludeAware = false }
+        runCatching { factory.isExpandEntityReferences = false }
+
+        val secureFeatures = listOf(
+            "http://apache.org/xml/features/disallow-doctype-decl" to true,
+            "http://xml.org/sax/features/external-general-entities" to false,
+            "http://xml.org/sax/features/external-parameter-entities" to false,
+            "http://apache.org/xml/features/nonvalidating/load-external-dtd" to false
+        )
+        secureFeatures.forEach { (name, enabled) ->
+            runCatching { factory.setFeature(name, enabled) }
+        }
+        runCatching { factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+        runCatching { factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
+
         return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
     }
 
